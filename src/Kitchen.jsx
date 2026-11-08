@@ -1,104 +1,31 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
+import useServiceOrders from './useServiceOrders.js';
 
 export default function Kitchen({ supabase, canStart }) {
-  const [orders, setOrders] = useState(null);
-  const [connection, setConnection] = useState('loading');
-  const [busyOrder, setBusyOrder] = useState(null);
-  const [actionMessage, setActionMessage] = useState('');
-  const refreshQueue = useRef(null);
-
-  useEffect(() => {
-    let active = true;
-    let refreshing = false;
-    let refreshAgain = false;
-    let connectionVersion = 0;
-
-    function markOffline() {
-      connectionVersion += 1;
-      setConnection('stale');
-    }
-
-    async function refresh() {
-      if (!navigator.onLine) {
-        markOffline();
-        return;
-      }
-      if (refreshing) {
-        refreshAgain = true;
-        return;
-      }
-      refreshing = true;
-      const version = connectionVersion;
-      const { data, error } = await supabase.from('orders')
-        .select('id,created_at,status,table_name,order_items(id,dish_name,quantity,note)')
-        .in('status', ['Pendiente', 'En preparación'])
-        .order('created_at').order('id')
-        .abortSignal(AbortSignal.timeout(8000));
-      refreshing = false;
-      if (!active) return;
-      if (version === connectionVersion) {
-        setConnection(error ? 'stale' : 'current');
-        if (!error) setOrders(data);
-      }
-      if (refreshAgain) {
-        refreshAgain = false;
-        refresh();
-      }
-    }
-
-    refreshQueue.current = () => {
-      connectionVersion += 1;
-      refresh();
-    };
-    refresh();
-    const channel = supabase.channel('kitchen-orders')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, refresh)
-      .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
-    const timer = setInterval(refresh, 3000);
-    window.addEventListener('offline', markOffline);
-    window.addEventListener('online', refresh);
-    window.addEventListener('focus', refresh);
-    return () => {
-      active = false;
-      refreshQueue.current = null;
-      clearInterval(timer);
-      window.removeEventListener('offline', markOffline);
-      window.removeEventListener('online', refresh);
-      window.removeEventListener('focus', refresh);
-      supabase.removeChannel(channel);
-    };
-  }, [supabase]);
-
-  async function startPreparation(orderId) {
-    setBusyOrder(orderId);
-    setActionMessage('');
-    const { error } = await supabase.rpc('start_preparation', { p_order_id: orderId })
-      .abortSignal(AbortSignal.timeout(8000));
-    if (error) {
-      setActionMessage(error.code === 'KD001' ? error.message : 'No se confirmó el cambio. Revisa el estado actualizado de la comanda.');
-    } else {
-      setOrders(current => current.map(order => order.id === orderId && order.status === 'Pendiente'
-        ? { ...order, status: 'En preparación' }
-        : order));
-    }
-    setBusyOrder(null);
-    refreshQueue.current?.();
-  }
+  const { orders, connection, busyOrder, actionMessage, runAction } = useServiceOrders(supabase, 'kitchen');
+  const queue = orders?.filter(order => order.status !== 'Cancelada');
+  const cancelled = orders?.filter(order => order.status === 'Cancelada');
+  const disabled = connection !== 'current' || busyOrder !== null;
 
   return <>
     <div className="heading">
-      <span className="eyebrow">OPERACIÓN</span>
+      <span className="eyebrow">{canStart ? 'COCINA' : 'ADMINISTRACIÓN'}</span>
       <h1>Cola de cocina</h1>
       <p>Comandas pendientes y en preparación, ordenadas por llegada.</p>
     </div>
     {connection === 'stale' && <div className="notice warning" role="status">
       No se pudo actualizar la cola. Los datos pueden estar desactualizados. La cola se sincronizará al recuperar la conexión.
     </div>}
-    {actionMessage && <div className="notice warning" role="status">{actionMessage}</div>}
+    {actionMessage && <div className="notice warning" role="status">{actionMessage.message}</div>}
+    <div role="status">
+      {cancelled?.map(order => <p className="notice warning" key={order.id}>
+        Comanda cancelada · {order.table_name} · #{order.id.slice(0, 8)}
+      </p>)}
+    </div>
     {!orders && connection === 'loading' && <p role="status">Cargando comandas…</p>}
     <div className="queue">
-      {orders?.length === 0 && connection === 'current' && <section className="card empty">No hay comandas activas.</section>}
-      {orders?.map(order => <article className="card order" key={order.id}>
+      {queue?.length === 0 && connection === 'current' && <section className="card empty">No hay comandas activas.</section>}
+      {queue?.map(order => <article className="card order" key={order.id}>
         <div className="order-head">
           <h2>{order.table_name}</h2>
           <span className={order.status === 'Pendiente' ? 'badge' : 'badge preparing'}>{order.status}</span>
@@ -107,10 +34,19 @@ export default function Kitchen({ supabase, canStart }) {
         <ul>{order.order_items.map(item => <li key={item.id}>
           <b>{item.quantity} ×</b> {item.dish_name}
           {item.note && <span className="item-note"><strong>Indicaciones</strong> {item.note}</span>}
+          {order.status === 'En preparación' && <>
+            <span className="portion-count" aria-live="polite">
+              {item.ready_quantity} {item.ready_quantity === 1 ? 'lista' : 'listas'} · {item.quantity - item.ready_quantity} por preparar
+            </span>
+            {item.ready_quantity < item.quantity && <button className="portion-button" disabled={disabled}
+              onClick={() => runAction(order.id, 'mark_portion_ready', {
+                p_item_id: item.id, p_expected_ready: item.ready_quantity,
+              })}
+            >Marcar 1 lista</button>}
+          </>}
         </li>)}</ul>
-        {canStart && order.status === 'Pendiente' && <button
-          disabled={connection !== 'current' || busyOrder !== null}
-          onClick={() => startPreparation(order.id)}
+        {canStart && order.status === 'Pendiente' && <button disabled={disabled}
+          onClick={() => runAction(order.id, 'start_preparation', { p_order_id: order.id })}
         >{busyOrder === order.id ? 'Guardando…' : 'Iniciar preparación'}</button>}
       </article>)}
     </div>

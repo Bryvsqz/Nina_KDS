@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import Kitchen from './Kitchen.jsx';
-import Waiter from './Waiter.jsx';
+import WaiterService from './WaiterService.jsx';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -47,10 +47,10 @@ function Staff({ userId }) {
     let active = true;
     async function loadProfile() {
       const { data, error } = await supabase.from('profiles').select('role').eq('id', userId)
-        .single().abortSignal(AbortSignal.timeout(8000));
+        .maybeSingle().abortSignal(AbortSignal.timeout(8000));
       if (!active) return;
-      setProfileError(Boolean(error));
-      if (data) setRole(data.role);
+      setProfileError(Boolean(error) || !data);
+      if (!error) setRole(data?.role ?? null);
     }
     loadProfile();
     window.addEventListener('online', loadProfile);
@@ -66,7 +66,7 @@ function Staff({ userId }) {
       <button className="secondary" onClick={() => supabase.auth.signOut()}>Salir</button>
     </header>
     <main>
-      {role === 'waiter' && <Waiter supabase={supabase} userId={userId} />}
+      {role === 'waiter' && <WaiterService supabase={supabase} userId={userId} />}
       {['kitchen', 'admin'].includes(role) && <Kitchen supabase={supabase} canStart={role === 'kitchen'} />}
       {!role && <p role="status">{profileError ? 'No se pudo cargar la cuenta. Revisa la conexión y los permisos.' : 'Cargando cuenta…'}</p>}
     </main>

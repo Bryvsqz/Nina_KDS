@@ -64,3 +64,22 @@
   line-height: 1.4;
   white-space: pre-wrap;
 }
+
+.service-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 22px;
+}
+
+.portion-count {
+  display: block;
+  margin-bottom: 8px;
+  color: #38514a;
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.portion-button {
+  margin-bottom: 10px;
+}

@@ -1,5 +1,14 @@
 # KDS Cabada
 
+## Revisar el sprint 3 en un entorno de prueba
+
+1. En una base de prueba con el esquema del sprint 2, aplica `supabase/migrations/20261108194636_sprint3_servicio_por_tandas.sql`. Para una base nueva, ejecuta primero `supabase/sprint1.sql` y luego la migración del sprint 2. Apunta las variables de Vite al entorno de prueba antes de iniciar la app.
+2. Usa tres sesiones separadas y cuentas de prueba de Supabase Auth con sus perfiles `waiter`, `kitchen` y `admin`. El administrador de la app consulta la cola y marca porciones listas. Cocina inicia la preparación. El mesero registra entregas y cancela sus propias comandas.
+3. Envía una comanda con dos porciones en una línea y otra línea del mismo plato con indicaciones distintas. Desde cocina, inicia la preparación. Desde administración, marca una porción lista. En **Servicio** del mesero, confirma su entrega. Marca las porciones restantes y verifica que la comanda pasa a **Lista** y sale de cocina. En servicio, confirma la última entrega y recarga para comprobar que la comanda ya no está activa.
+4. Prueba el último toque de cocina y administración sobre la misma porción. Debe contarse una sola vez. En otras dos comandas, cancela una desde **Pendiente** y otra desde **En preparación** después de una entrega. Cocina debe mostrar el aviso de cancelación y las porciones entregadas deben quedar guardadas. Prueba el cierre de sesión en las tres cuentas.
+
+Las comandas anteriores con estado **Lista** conservan toda su preparación. El esquema anterior carecía de datos de entrega. Las comandas antiguas sin mesero asociado siguen visibles para cocina mientras están activas y requieren identificar a su mesero para gestionarlas desde **Servicio**.
+
 ## Publicar el sprint 2 en el proyecto existente
 
 ### 1. Aplicar la migración en Supabase
