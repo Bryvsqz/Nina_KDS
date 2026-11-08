@@ -1,13 +1,59 @@
-# Configurar KDS desde cero
+# KDS Cabada
 
-Este proyecto implementa la demo del primer sprint con datos ficticios. Necesitarás una cuenta en Supabase, una cuenta en Vercel y un repositorio Git accesible desde Vercel. Los nombres de menús pueden cambiar con el tiempo.
+## Publicar el sprint 2 en el proyecto existente
 
-## 1. Crear el proyecto en Supabase
+### 1. Aplicar la migración en Supabase
+
+1. Entra al panel de Supabase y abre el proyecto que ya usa Cabada. Si tienes varios proyectos, comprueba que la URL del proyecto coincide con `VITE_SUPABASE_URL` en Vercel.
+2. En el menú lateral, abre **SQL Editor → New query**. Copia el contenido completo de `supabase/migrations/20261108000000_sprint2.sql` y pégalo en esa consulta. Pulsa **Run** una sola vez y espera el resultado exitoso.
+3. La migración se ejecuta en una transacción y conserva usuarios, catálogo y comandas existentes. Si el editor muestra un error, revisa el mensaje antes de publicar la app. Para este proyecto basta con la migración del sprint 2. `supabase/sprint1.sql` se reserva para instalaciones nuevas.
+
+### 2. Publicar el código en Vercel
+
+1. Después de aplicar la migración, sube a GitHub los archivos del sprint 2 e intégralos en `main`. Si puedes publicar directamente desde `main`, abre PowerShell en la carpeta del proyecto y ejecuta estos comandos. `git status` muestra la rama actual y los archivos que ya están preparados para un commit. Si `main` requiere revisión, sube los cambios en una rama de trabajo, abre un pull request hacia `main` y fusiónalo cuando esté revisado.
+
+   ```powershell
+   git status --short --branch
+   git add -- GUIA.md src/main.jsx src/Kitchen.jsx src/Waiter.jsx src/style.css supabase/migrations/20261108000000_sprint2.sql
+   git commit -m "Implementar sprint 2 del KDS" -- GUIA.md src/main.jsx src/Kitchen.jsx src/Waiter.jsx src/style.css supabase/migrations/20261108000000_sprint2.sql
+   git push origin main
+   ```
+
+2. Abre tu proyecto en **Vercel → Deployments**. La conexión a GitHub inicia el despliegue de producción al actualizar `main`. Comprueba que corresponde al commit nuevo y espera el estado **Ready**.
+3. Abre la URL de producción y recarga la página en ambos dispositivos. Si necesitas revisar la configuración, en **Settings → Environment Variables** comprueba `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` en **Production**. Se usan los valores existentes del proyecto.
+
+### 3. Mantener el catálogo
+
+En Supabase, una persona con acceso al proyecto abre **Table Editor → public → dishes**. Esta tarea se realiza con la cuenta del panel de Supabase.
+
+- **Cargar un plato.** Usa **Insert → Insert row**, deja que Supabase genere `id`, escribe el nombre en `name`, marca `available` como `true` y guarda.
+- **Renombrar.** Edita `name` en la fila del plato y guarda. Las comandas anteriores siguen mostrando el nombre registrado al enviarlas.
+- **Desactivar o reactivar.** Cambia `available` a `false` o `true` y guarda. Conserva la fila para mantener su referencia en comandas anteriores. La vista del mesero actualiza el catálogo periódicamente y el servidor valida la disponibilidad al recibir cada envío.
+
+### 4. Validar el sprint 2
+
+Prueba con las cuentas existentes de mesero y cocina en dos dispositivos o sesiones de navegador separadas. Identifica las comandas de prueba por su ID.
+
+1. **Catálogo e indicaciones.** Agrega un plato de prueba, arma una comanda con dos líneas del mismo plato y deja una sin nota. En cocina revisa ambas cantidades y la nota. Renombra el plato y desactívalo desde Supabase. Verifica que la comanda conserva el nombre enviado y el plato desaparece del catálogo del mesero.
+2. **Preparación.** En cocina pulsa **Iniciar preparación** y recarga. La tarjeta debe seguir visible como **En preparación**. El administrador puede consultar la cola con su cuenta. La acción de inicio está asignada a cocina.
+3. **Envíos sin confirmación.** Prueba un doble toque y confirma que aparece una sola comanda. En otra comanda, desactiva la conexión del mesero antes de enviar. Comprueba que el intento conserva mesa, platos y notas. Al volver la red, cuando la app ofrezca **Reintentar envío**, úsalo y verifica que cocina recibe una sola comanda. Para probar una respuesta perdida después del guardado, usa un entorno de prueba que permita bloquear la respuesta después de que la base guarde el pedido. Al reconectar, la app debe confirmar el ID existente.
+4. **Cola tras un corte.** Con la cola abierta, corta la conexión de cocina y comprueba el aviso de datos desactualizados. Envía otra comanda desde el mesero. En un proyecto de pruebas, marca una comanda de prueba como `Lista` en el campo `status` de `orders` del Table Editor. Al reconectar, comprueba que aparece la nueva y sale la lista. Envía otra para comprobar que siguen llegando sin recargar. Repite el corte con Wi-Fi y datos móviles en el celular de cocina.
+
+El intento de envío se guarda en el navegador del mesero. Usa el mismo navegador y la misma cuenta para verificar el resultado al volver. Si la operación sigue en papel durante el corte, verifica los envíos dudosos al reconectar antes de repetirlos.
+
+Fuentes oficiales de consulta. [Tablas y SQL Editor de Supabase](https://supabase.com/docs/guides/database/tables) · [Despliegues desde Git en Vercel](https://vercel.com/docs/git) · [Panel de despliegues de Vercel](https://vercel.com/docs/deployments/managing-deployments)
+
+## Configurar KDS desde cero
+
+Estas instrucciones preparan el esquema inicial con datos ficticios. Necesitarás una cuenta en Supabase, una cuenta en Vercel y un repositorio Git accesible desde Vercel.
+
+### 1. Crear el proyecto en Supabase
 
 1. Entra a https://supabase.com/dashboard y crea una organización si se solicita.
 2. Crea un proyecto nuevo. Elige un nombre, una contraseña para la base de datos y una región cercana a tus usuarios. Guarda la contraseña en un gestor seguro y espera a que termine la creación.
    En Security, activa **Enable Data API**, desactiva **Automatically expose new tables** y activa **Enable automatic RLS**. El script concede acceso explícito a las tablas necesarias.
 3. Abre **SQL Editor**, crea una consulta nueva, pega todo el contenido de `supabase/sprint1.sql` y pulsa **Run**. Úsalo una sola vez en un proyecto nuevo. El script crea las tablas, reglas de acceso, función de envío y datos ficticios, y activa los cambios de `orders` en Realtime.
+   En otra consulta ejecuta también `supabase/migrations/20261108000000_sprint2.sql` antes de usar el código actual.
 4. Abre **Authentication → Users** y crea dos usuarios con contraseña, uno para mesero y otro para cocina. Marca el correo como confirmado si el formulario ofrece esa opción. Anota sus correos y contraseñas.
 5. En SQL Editor ejecuta la siguiente consulta reemplazando los dos correos por los que creaste. Conserva las comillas simples. El resultado debe mostrar dos filas. Para una tercera cuenta puedes usar el rol `admin`, que en este sprint puede consultar la cola.
 
@@ -24,7 +70,7 @@ returning id, role;
 
 6. Abre el botón **Connect** del proyecto o **Project Settings → API** y copia la **Project URL** y la clave **publishable**. La clave `anon` heredada también funciona. Nunca coloques la clave `secret` o `service_role` en React o Vercel como variable `VITE_`.
 
-## 2. Ejecutar en tu computadora
+### 2. Ejecutar en tu computadora
 
 Instala Node.js si aún no lo tienes. Abre PowerShell en la carpeta del proyecto y ejecuta:
 
@@ -41,7 +87,7 @@ npm run dev
 
 Abre la dirección local que muestra Vite. Inicia sesión con la cuenta de mesero y, en otra ventana privada o dispositivo, con la de cocina. Si pruebas desde otro celular en la misma red, usa la dirección de red que muestra Vite y permite el acceso en el firewall cuando corresponda.
 
-## 3. Publicar en Vercel
+### 3. Publicar en Vercel
 
 1. Sube los archivos de este proyecto a un repositorio Git, por ejemplo en GitHub. El archivo `.env.local` está excluido por `.gitignore`. Mantén allí las credenciales locales.
 2. Entra a https://vercel.com, crea tu cuenta y conecta el proveedor donde alojaste el repositorio.
@@ -49,13 +95,11 @@ Abre la dirección local que muestra Vite. Inicia sesión con la cuenta de meser
 4. En **Environment Variables**, agrega `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` con los valores de Supabase. Selecciona los entornos donde ejecutarás la aplicación.
 5. Pulsa **Deploy**. Abre la URL que entrega Vercel desde ambos celulares. Si cambias variables después de publicar, genera un nuevo despliegue para incorporarlas.
 
-## 4. Comprobar la demo
+### 4. Comprobar la demo
 
 1. Como mesero, selecciona Mesa 4, agrega dos hamburguesas y revisa el resumen. Baja una cantidad hasta cero y vuelve a agregarla. Las mesas inactivas y platos agotados no deben aparecer.
 2. Envía la comanda y comprueba que aparece su identificador. Recarga cocina y confirma que sigue allí. Envía otra comanda para la misma mesa y comprueba que tenga otro identificador.
 3. Mantén cocina abierta y envía desde el otro celular. Con buena conexión, comprueba que llega en un máximo de cinco segundos y que se muestran mesa, hora, platos y cantidades. Envía varias comandas para comprobar el orden de llegada.
-4. Prueba también una comanda incompleta y la cola vacía en un proyecto recién creado. Las comandas de prueba se pueden eliminar desde SQL Editor antes de una nueva prueba.
-
-La recuperación automática de envíos sin confirmación y la prevención de duplicados están previstas para el sprint 2. Si un envío queda sin confirmar, revisa la cola de cocina antes de repetirlo. Las pantallas de administración y cambios de estado pertenecen a sprints posteriores.
+4. Prueba también una comanda incompleta y la cola vacía en un proyecto recién creado.
 
 Referencias: https://supabase.com/docs/guides/getting-started/quickstarts/reactjs y https://vercel.com/docs/frameworks/frontend/vite
