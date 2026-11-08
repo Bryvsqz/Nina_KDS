@@ -1,5 +1,15 @@
 # KDS Cabada
 
+## Ensayar los sprints 4 y 5 antes del piloto
+
+1. En una base de prueba con el sprint 3 aplicado, ejecuta `supabase/migrations/20261108223020_sprints4_y_5_salon_y_retiro.sql` antes de abrir la app de estos sprints. Para una base nueva, aplica primero `supabase/sprint1.sql` y las migraciones en orden. Usa cuentas de prueba de administración, cocina y mesero en sesiones separadas.
+2. Como administrador, abre **Editar salón**, crea una mesa de prueba y ubícala tocando el croquis. Usa **Dibujar línea** y toca los dos extremos de una pared. Selecciona una línea para moverla o borrarla. Guarda y abre el salón desde otro celular para comprobar la distribución y las etiquetas.
+3. Como mesero, abre la mesa desde **Salón** y envía dos comandas. Comprueba **Ocupada** al confirmar la primera y **Por servir** cuando cocina prepara una porción. Intenta liberar la mesa con una entrega pendiente. Entrega las porciones de una comanda y cancela la otra antes de que quede lista. Comprueba que la mesa sigue ocupada hasta pulsar **Liberar mesa**. El administrador puede retirarla desde **Editar salón** una vez libre.
+4. Desde el celular del administrador con datos móviles, abre **Nuevo para llevar** y registra un pedido de prueba recibido por WhatsApp con un alias y una indicación por plato. Cocina debe distinguir el tipo y el alias en la cola. En **Retiros** del administrador y **Para llevar** del mesero, comprueba que solo se puede confirmar el retiro cuando el pedido está listo. Repite la prueba con la otra cuenta y comprueba que el pedido sale de retiros y que el salón conserva sus estados.
+5. Repite el ensayo en los Android que se usarán en el piloto con el mesero, dos ayudantes de cocina y el administrador. Comprueba el texto y el color de los tres estados, que los toques en el croquis abran la mesa esperada y que el equipo pueda retomar el servicio después de un corte de conexión.
+
+Al migrar, el croquis empieza vacío y las mesas con comandas activas pasan a ocupadas. Verifica el salón antes del primer servicio. Los meseros pueden consultar las comandas activas para coordinarse, y cada mesero registra entregas por porción y cancela sus propias comandas. Retirar una mesa la oculta del salón y conserva su historial. Crear otra con el mismo nombre reactiva su ficha sin ubicación.
+
 ## Revisar el sprint 3 en un entorno de prueba
 
 1. En una base de prueba con el esquema del sprint 2, aplica `supabase/migrations/20261108194636_sprint3_servicio_por_tandas.sql`. Para una base nueva, ejecuta primero `supabase/sprint1.sql` y luego la migración del sprint 2. Apunta las variables de Vite al entorno de prueba antes de iniciar la app.

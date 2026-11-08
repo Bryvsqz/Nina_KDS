@@ -23,18 +23,23 @@ function readPending(prefix) {
   return null;
 }
 
-export default function Waiter({ supabase, userId }) {
+export default function OrderDraft({ supabase, userId, pickup = false, tableSelection, onConfirmed }) {
   const storagePrefix = `kds:pending:${userId}:`;
   const [pending, setPending] = useState(() => readPending(storagePrefix));
   const [tables, setTables] = useState([]);
   const [dishes, setDishes] = useState([]);
   const [catalogState, setCatalogState] = useState('loading');
   const [table, setTable] = useState('');
+  const [reference, setReference] = useState('');
   const [lines, setLines] = useState([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const sending = useRef(false);
+
+  useEffect(() => {
+    if (tableSelection) setTable(tableSelection.id);
+  }, [tableSelection]);
 
   const finishAttempt = useCallback((attempt) => {
     let next = null;
@@ -50,10 +55,12 @@ export default function Waiter({ supabase, userId }) {
 
   const confirmAttempt = useCallback((attempt, orderId) => {
     finishAttempt(attempt);
-    setTable(attempt.table);
+    if (pickup) setReference('');
+    else setTable(attempt.table);
     setLines([]);
-    setMessage(`Comanda confirmada: ${orderId}`);
-  }, [finishAttempt]);
+    setMessage(`Comanda confirmada · ${orderId}`);
+    onConfirmed?.();
+  }, [finishAttempt, onConfirmed, pickup]);
 
   useEffect(() => {
     let active = true;
@@ -64,7 +71,7 @@ export default function Waiter({ supabase, userId }) {
       loading = true;
       const signal = AbortSignal.timeout(8000);
       const [tableResult, dishResult] = await Promise.all([
-        supabase.from('restaurant_tables').select('id,name').eq('active', true).order('name').abortSignal(signal),
+        pickup ? { data: [] } : supabase.from('restaurant_tables').select('id,name').eq('active', true).order('name').abortSignal(signal),
         supabase.from('dishes').select('id,name').eq('available', true).order('name').abortSignal(signal),
       ]);
       loading = false;
@@ -88,7 +95,7 @@ export default function Waiter({ supabase, userId }) {
       window.removeEventListener('online', loadCatalog);
       window.removeEventListener('focus', loadCatalog);
     };
-  }, [supabase]);
+  }, [supabase, pickup]);
 
   useEffect(() => {
     if (!pending || busy) return;
@@ -153,9 +160,12 @@ export default function Waiter({ supabase, userId }) {
     setCanRetry(false);
     setBusy(true);
     setMessage('');
-    const { data, error } = await supabase.rpc('submit_order', {
+    const destination = pickup
+      ? { p_pickup_reference: attempt.reference }
+      : { p_table_id: attempt.table };
+    const { data, error } = await supabase.rpc(pickup ? 'submit_pickup_order' : 'submit_order', {
       p_request_id: attempt.id,
-      p_table_id: attempt.table,
+      ...destination,
       p_items: attempt.lines.map(line => ({ dish_id: line.dishId, quantity: line.quantity, note: line.note })),
     }).abortSignal(AbortSignal.timeout(8000));
 
@@ -163,7 +173,8 @@ export default function Waiter({ supabase, userId }) {
       confirmAttempt(attempt, data);
     } else if (error?.code === 'KD001') {
       finishAttempt(attempt);
-      setTable(attempt.table);
+      if (pickup) setReference(attempt.reference);
+      else setTable(attempt.table);
       setLines(attempt.lines);
       setMessage(error.message);
     }
@@ -177,8 +188,9 @@ export default function Waiter({ supabase, userId }) {
       return;
     }
     const selectedTable = tables.find(entry => entry.id === table);
-    if (!selectedTable || !lines.length) {
-      setMessage('Selecciona una mesa activa y al menos un plato.');
+    if (!lines.length || (pickup ? !reference.trim() : !selectedTable)) {
+      setMessage(pickup ? 'Escribe una referencia de retiro y agrega al menos un plato.'
+        : 'Selecciona una mesa activa y al menos un plato.');
       return;
     }
     const selectedDishes = lines.map(line => dishes.find(dish => dish.id === line.dishId));
@@ -187,7 +199,8 @@ export default function Waiter({ supabase, userId }) {
       return;
     }
     send({
-      id: newId(), table, tableName: selectedTable.name,
+      id: newId(),
+      ...(pickup ? { reference: reference.trim() } : { table, tableName: selectedTable.name }),
       lines: lines.map((line, index) => ({ ...line, name: selectedDishes[index].name })),
     });
   }
@@ -195,12 +208,14 @@ export default function Waiter({ supabase, userId }) {
   const draftLines = pending?.lines ?? lines;
   const draftTable = pending?.table ?? table;
   const draftTableName = pending?.tableName ?? tables.find(entry => entry.id === table)?.name;
+  const draftReference = pending?.reference ?? reference;
 
   return <>
     <div className="heading">
       <span className="eyebrow">OPERACIÓN</span>
-      <h1>Nueva comanda</h1>
-      <p>Selecciona una mesa y agrega platos al pedido.</p>
+      <h1>{pickup ? 'Nuevo pedido para llevar' : 'Nueva comanda'}</h1>
+      <p>{pickup ? 'Registra los pedidos recibidos por WhatsApp con un nombre corto o un alias.'
+        : 'Selecciona una mesa y agrega platos al pedido.'}</p>
     </div>
     {message && <div className="notice" role="status">{message}</div>}
     {catalogState === 'error' && <div className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</div>}
@@ -209,7 +224,12 @@ export default function Waiter({ supabase, userId }) {
       : 'Envío por verificar. Se conservan los datos para comprobar el resultado al recuperar la conexión.'}</div>}
 
     <fieldset className="draft-fields" disabled={Boolean(pending)}>
-      <section className="card">
+      {pickup ? <section className="card">
+        <h2>1. Retiro</h2>
+        <label>Referencia de retiro
+          <input value={draftReference} maxLength={60} onChange={event => setReference(event.target.value)} />
+        </label>
+      </section> : <section className="card">
         <h2>1. Mesa</h2>
         <label htmlFor="table">Mesa activa</label>
         <select id="table" value={draftTable} onChange={event => setTable(event.target.value)}>
@@ -217,7 +237,7 @@ export default function Waiter({ supabase, userId }) {
           {draftTable && !tables.some(entry => entry.id === draftTable) && <option value={draftTable} disabled>{draftTableName || 'Mesa no disponible'}</option>}
           {tables.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
-      </section>
+      </section>}
       <section className="card">
         <h2>2. Platos</h2>
         {catalogState === 'loading' && <p>Cargando catálogo…</p>}
@@ -231,7 +251,7 @@ export default function Waiter({ supabase, userId }) {
 
     <section className="card">
       <h2>3. Revisa y envía</h2>
-      <p><strong>{draftTableName || 'Mesa pendiente'}</strong></p>
+      <p><strong>{pickup ? draftReference || 'Referencia pendiente' : draftTableName || 'Mesa pendiente'}</strong></p>
       {draftLines.length === 0 && <p>Agrega platos para ver el resumen.</p>}
       <fieldset className="draft-fields" disabled={Boolean(pending)}>
         {draftLines.map((line, index) => {

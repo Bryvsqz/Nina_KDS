@@ -83,3 +83,134 @@
 .portion-button {
   margin-bottom: 10px;
 }
+
+.floor-plan {
+  position: relative;
+  isolation: isolate;
+  aspect-ratio: 8 / 5;
+  min-height: 180px;
+  max-height: 480px;
+  border: 1px solid #bdc9bf;
+  border-radius: 12px;
+  background: #f7faf7;
+}
+
+.floor-plan svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+.floor-plan line {
+  stroke: #496158;
+  stroke-width: 3px;
+}
+
+.floor-plan .selected-wall {
+  stroke: #13729a;
+  stroke-width: 5px;
+}
+
+.floor-plan circle {
+  fill: #13729a;
+}
+
+.drawing-surface {
+  cursor: crosshair;
+  touch-action: manipulation;
+}
+
+.table-position {
+  position: absolute;
+  pointer-events: none;
+}
+
+.table-marker {
+  display: grid;
+  min-height: 44px;
+  min-width: 64px;
+  max-width: 130px;
+  align-content: center;
+  gap: 1px;
+  padding: 5px 9px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  background: #edf3ee;
+  color: #174b3c;
+  text-align: center;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+button.table-marker {
+  pointer-events: auto;
+}
+
+.table-marker span {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.table-free { background: #dff3e4; color: #1c5634; }
+.table-occupied { background: #e0eefb; color: #184c73; }
+.table-ready { background: #ffe9bd; color: #674100; }
+.table-unknown { background: #f0f0ee; color: #555e58; }
+
+.floor-directory {
+  margin-top: 16px;
+}
+
+.floor-controls,
+.floor-table-row,
+.floor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.floor-controls {
+  align-items: end;
+  margin: 12px 0;
+}
+
+.floor-controls label {
+  flex: 1 1 170px;
+  margin: 0;
+  min-width: 0;
+}
+
+.floor-table-row {
+  justify-content: space-between;
+  padding: 10px 0;
+  border-bottom: 1px solid #e0e6df;
+  overflow-wrap: anywhere;
+}
+
+.floor-table-row .table-marker {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  text-align: left;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  main { padding: 24px 14px 40px; }
+  .card { padding: 16px; }
+  .floor-actions button { padding-inline: 12px; }
+}

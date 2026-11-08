@@ -3,6 +3,9 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import Kitchen from './Kitchen.jsx';
 import WaiterService from './WaiterService.jsx';
+import OrderDraft from './Waiter.jsx';
+import FloorEditor from './FloorEditor.jsx';
+import PickupService from './PickupService.jsx';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -39,6 +42,31 @@ function Login() {
   </main>;
 }
 
+const adminViews = [
+  ['kitchen', 'Cocina'],
+  ['floor', 'Editar salón'],
+  ['draft', 'Nuevo para llevar'],
+  ['pickup', 'Retiros'],
+];
+
+function Admin({ userId }) {
+  const [view, setView] = useState('kitchen');
+  return <>
+    <nav className="service-nav" aria-label="Vista de administración">
+      {adminViews.map(([id, label]) => <button key={id} className={view === id ? undefined : 'secondary'}
+        aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+    </nav>
+    {view === 'kitchen' && <Kitchen supabase={supabase} canStart={false} />}
+    <div hidden={view !== 'floor'}>
+      <FloorEditor supabase={supabase} />
+    </div>
+    <div hidden={view !== 'draft'}>
+      <OrderDraft supabase={supabase} userId={userId} pickup />
+    </div>
+    {view === 'pickup' && <PickupService supabase={supabase} />}
+  </>;
+}
+
 function Staff({ userId }) {
   const [role, setRole] = useState(null);
   const [profileError, setProfileError] = useState(false);
@@ -67,7 +95,8 @@ function Staff({ userId }) {
     </header>
     <main>
       {role === 'waiter' && <WaiterService supabase={supabase} userId={userId} />}
-      {['kitchen', 'admin'].includes(role) && <Kitchen supabase={supabase} canStart={role === 'kitchen'} />}
+      {role === 'kitchen' && <Kitchen supabase={supabase} canStart />}
+      {role === 'admin' && <Admin userId={userId} />}
       {!role && <p role="status">{profileError ? 'No se pudo cargar la cuenta. Revisa la conexión y los permisos.' : 'Cargando cuenta…'}</p>}
     </main>
   </>;

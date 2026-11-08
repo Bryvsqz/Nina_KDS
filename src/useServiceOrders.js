@@ -35,13 +35,13 @@ export default function useServiceOrders(supabase, view) {
       refreshing = true;
       const version = connectionVersion;
       const query = supabase.from('orders')
-        .select('id,created_at,status,table_name,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
+        .select('id,created_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
         .order('created_at').order('id');
       if (view === 'kitchen') {
         const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
         query.or(`status.in.(${activeStatuses.join(',')}),and(status.eq.Cancelada,cancelled_at.gte.${since})`);
       } else {
-        query.in('status', [...activeStatuses, 'Lista']);
+        query.in('status', [...activeStatuses, 'Lista']).eq('order_type', view === 'pickup' ? 'pickup' : 'table');
       }
       const { data, error } = await query.abortSignal(AbortSignal.timeout(8000));
       refreshing = false;
@@ -82,8 +82,8 @@ export default function useServiceOrders(supabase, view) {
     };
   }, [supabase, view]);
 
-  async function runAction(orderId, name, args, successMessage) {
-    if (runningAction.current || connection !== 'current' || !navigator.onLine) return;
+  async function runAction(orderId, name, args, { successMessage, updateOrders } = {}) {
+    if (runningAction.current || connection !== 'current' || !navigator.onLine) return false;
     runningAction.current = true;
     setBusyOrder(orderId);
     setActionMessage(null);
@@ -93,12 +93,14 @@ export default function useServiceOrders(supabase, view) {
         ? error.message
         : 'No se confirmó el cambio. Revisa las cantidades y el estado actualizado antes de repetirlo.';
       setActionMessage({ message, warning: true });
-    } else if (successMessage) {
-      setActionMessage({ message: successMessage, warning: false });
+    } else {
+      if (updateOrders) setOrders(updateOrders);
+      if (successMessage) setActionMessage({ message: successMessage, warning: false });
     }
     refreshQueue.current?.();
     runningAction.current = false;
     setBusyOrder(null);
+    return !error;
   }
 
   return { orders, connection, busyOrder, actionMessage, runAction };

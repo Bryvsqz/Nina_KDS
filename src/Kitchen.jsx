@@ -1,6 +1,10 @@
 import React from 'react';
 import useServiceOrders from './useServiceOrders.js';
 
+function destination(order) {
+  return order.order_type === 'pickup' ? `Para llevar · ${order.pickup_reference}` : order.table_name;
+}
+
 export default function Kitchen({ supabase, canStart }) {
   const { orders, connection, busyOrder, actionMessage, runAction } = useServiceOrders(supabase, 'kitchen');
   const queue = orders?.filter(order => order.status !== 'Cancelada');
@@ -19,7 +23,7 @@ export default function Kitchen({ supabase, canStart }) {
     {actionMessage && <div className="notice warning" role="status">{actionMessage.message}</div>}
     <div role="status">
       {cancelled?.map(order => <p className="notice warning" key={order.id}>
-        Comanda cancelada · {order.table_name} · #{order.id.slice(0, 8)}
+        Comanda cancelada · {destination(order)} · #{order.id.slice(0, 8)}
       </p>)}
     </div>
     {!orders && connection === 'loading' && <p role="status">Cargando comandas…</p>}
@@ -27,7 +31,7 @@ export default function Kitchen({ supabase, canStart }) {
       {queue?.length === 0 && connection === 'current' && <section className="card empty">No hay comandas activas.</section>}
       {queue?.map(order => <article className="card order" key={order.id}>
         <div className="order-head">
-          <h2>{order.table_name}</h2>
+          <h2>{destination(order)}</h2>
           <span className={order.status === 'Pendiente' ? 'badge' : 'badge preparing'}>{order.status}</span>
         </div>
         <p className="muted">{new Date(order.created_at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })} · #{order.id.slice(0, 8)}</p>
