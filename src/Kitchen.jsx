@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import useServiceOrders from './useServiceOrders.js';
 
 function destination(order) {
@@ -7,15 +7,73 @@ function destination(order) {
 
 export default function Kitchen({ supabase, canStart }) {
   const { orders, connection, busyOrder, actionMessage, runAction } = useServiceOrders(supabase, 'kitchen');
+  const [soundEnabled, setSoundEnabled] = useState(() => {
+    try { return localStorage.getItem('kds:kitchen-sound') === 'on'; } catch { return false; }
+  });
+  const seenOrders = useRef(null);
+  const audio = useRef(null);
   const queue = orders?.filter(order => order.status !== 'Cancelada');
   const cancelled = orders?.filter(order => order.status === 'Cancelada');
   const disabled = connection !== 'current' || busyOrder !== null;
+
+  function audioContext() {
+    const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextClass) return null;
+    if (!audio.current) audio.current = new AudioContextClass();
+    return audio.current;
+  }
+
+  function playNotice() {
+    const context = audioContext();
+    if (!context) return;
+    context.resume().then(() => {
+      const oscillator = context.createOscillator();
+      const volume = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 740;
+      volume.gain.setValueAtTime(0.08, context.currentTime);
+      volume.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.25);
+      oscillator.connect(volume).connect(context.destination);
+      oscillator.start();
+      oscillator.stop(context.currentTime + 0.25);
+    }).catch(() => {});
+  }
+
+  useEffect(() => {
+    if (!canStart || !orders) return;
+    const ids = new Set(orders.filter(order => order.status !== 'Cancelada').map(order => order.id));
+    if (seenOrders.current && soundEnabled && [...ids].some(id => !seenOrders.current.has(id))) playNotice();
+    seenOrders.current = ids;
+  }, [orders, soundEnabled, canStart]);
+
+  useEffect(() => {
+    if (!canStart || !soundEnabled) return;
+    const unlock = () => audioContext()?.resume().catch(() => {});
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [canStart, soundEnabled]);
+
+  useEffect(() => () => { audio.current?.close(); }, []);
+
+  function toggleSound() {
+    const next = !soundEnabled;
+    if (next) audioContext()?.resume().catch(() => {});
+    setSoundEnabled(next);
+    try { localStorage.setItem('kds:kitchen-sound', next ? 'on' : 'off'); } catch {}
+  }
 
   return <>
     <div className="heading">
       <span className="eyebrow">{canStart ? 'COCINA' : 'ADMINISTRACIÓN'}</span>
       <h1>Cola de cocina</h1>
       <p>Comandas pendientes y en preparación, ordenadas por llegada.</p>
+      {canStart && <button className="secondary" aria-pressed={soundEnabled} onClick={toggleSound}>
+        Aviso sonoro: {soundEnabled ? 'activado' : 'silenciado'}
+      </button>}
     </div>
     {connection === 'stale' && <div className="notice warning" role="status">
       No se pudo actualizar la cola. Los datos pueden estar desactualizados. La cola se sincronizará al recuperar la conexión.

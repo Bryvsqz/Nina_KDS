@@ -5,6 +5,7 @@ import Kitchen from './Kitchen.jsx';
 import WaiterService from './WaiterService.jsx';
 import OrderDraft from './Waiter.jsx';
 import TableManager from './TableManager.jsx';
+import MenuManager from './MenuManager.jsx';
 import PickupService from './PickupService.jsx';
 import './style.css';
 
@@ -44,7 +45,9 @@ function Login() {
 
 const adminViews = [
   ['kitchen', 'Cocina'],
+  ['service', 'Mesas'],
   ['tables', 'Administrar mesas'],
+  ['menu', 'Editar menú'],
   ['draft', 'Nuevo para llevar'],
   ['pickup', 'Retiros'],
 ];
@@ -57,6 +60,7 @@ function Admin({ userId }) {
         aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </nav>
     {view === 'kitchen' && <Kitchen supabase={supabase} canStart={false} />}
+    {view === 'service' && <WaiterService supabase={supabase} userId={userId} readOnly />}
     <div hidden={view !== 'tables'}>
       <TableManager supabase={supabase} />
     </div>
@@ -64,6 +68,7 @@ function Admin({ userId }) {
       <OrderDraft supabase={supabase} userId={userId} pickup />
     </div>
     {view === 'pickup' && <PickupService supabase={supabase} />}
+    {view === 'menu' && <MenuManager supabase={supabase} />}
   </>;
 }
 

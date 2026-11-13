@@ -149,6 +149,10 @@
   text-align: left;
 }
 
+.menu-row label { flex: 1 1 180px; margin: 0; }
+.menu-row label:first-child { flex-grow: 2; }
+.menu-row button { align-self: end; }
+
 .sr-only {
   position: absolute;
   width: 1px;

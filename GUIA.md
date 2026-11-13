@@ -1,5 +1,16 @@
 # KDS Cabada
 
+## Sprint 6: menú, aviso de cocina y entregas anteriores
+
+Antes de publicar este código, aplica una sola vez `supabase/migrations/20261113000000_sprint6_menu_y_entregas.sql` en el **SQL Editor** del proyecto de Supabase que usa la app. El script mantiene las comandas y el catálogo existentes.
+
+1. Con la cuenta de administrador, abre **Mesas** para consultar estados y comandas. En **Editar menú**, agrega un plato, cambia su nombre y marca otro como agotado. Comprueba que el mesero ya no puede elegir el agotado y que una comanda anterior conserva el nombre original del plato.
+2. Con la cuenta de cocina, activa **Aviso sonoro**. Envía una comanda nueva desde otro dispositivo y comprueba que suena una vez y aparece en la cola. Silencia el aviso y repite el envío: la nueva tarjeta aparece sin sonido. Recarga con comandas ya visibles para comprobar que no suenan otra vez.
+3. Con una cuenta de mesero distinta de la que creó una comanda de mesa, marca una porción lista en cocina y comprueba que aparece **Entregar 1 porción**. Entrega una porción, recarga y confirma que el conteo se conserva. Repite con una comanda anterior que no tenga `submitted_by`. No se debe permitir entregar porciones que todavía no están listas.
+4. Verifica con una cuenta de cocina y otra de mesero que no puedan editar el menú. El administrador consulta la pantalla **Mesas** sin acciones de entrega o liberación.
+
+El cambio de entregas permite que cualquier mesero atienda una comanda activa de mesa, aunque la haya enviado otra persona. La cancelación sigue reservada a quien creó la comanda.
+
 ## Ensayar los sprints 4 y 5 antes del piloto
 
 1. En una base de prueba con el sprint 3 aplicado, ejecuta `supabase/migrations/20261108223020_sprints4_y_5_salon_y_retiro.sql` antes de abrir la app de estos sprints. Para una base nueva, aplica primero `supabase/sprint1.sql` y las migraciones en orden. Usa cuentas de prueba de administración, cocina y mesero en sesiones separadas.

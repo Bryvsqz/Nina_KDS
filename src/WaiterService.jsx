@@ -6,7 +6,7 @@ import PickupService from './PickupService.jsx';
 
 const labels = { free: 'Libre', occupied: 'Ocupada', ready: 'Por servir', unknown: 'Sin actualizar' };
 
-export default function WaiterService({ supabase, userId }) {
+export default function WaiterService({ supabase, userId, readOnly = false }) {
   const [view, setView] = useState('tables');
   const [selectedId, setSelectedId] = useState(null);
   const [tableSelection, setTableSelection] = useState(null);
@@ -81,27 +81,28 @@ export default function WaiterService({ supabase, userId }) {
   const visibleOrders = view === 'tables' && selected ? orders && (ordersForTable.get(selected.id) ?? []) : orders;
 
   return <>
-    <nav className="service-nav" aria-label="Vista de mesero">
+    <nav className="service-nav" aria-label={readOnly ? 'Vista de mesas' : 'Vista de mesero'}>
       <button className={view === 'tables' ? undefined : 'secondary'} aria-pressed={view === 'tables'}
         onClick={() => { setSelectedId(null); setView('tables'); }}>Mesas</button>
-      <button className={view === 'draft' ? undefined : 'secondary'} aria-pressed={view === 'draft'}
+      {!readOnly && <button className={view === 'draft' ? undefined : 'secondary'} aria-pressed={view === 'draft'}
         onClick={() => setView('draft')}>Nueva comanda</button>
+      }
       <button className={view === 'service' ? undefined : 'secondary'} aria-pressed={view === 'service'}
         onClick={() => setView('service')}>Servicio <span aria-live="polite">· {readyCount} por recoger</span></button>
-      <button className={view === 'pickup' ? undefined : 'secondary'} aria-pressed={view === 'pickup'}
-        onClick={() => setView('pickup')}>Para llevar</button>
+      {!readOnly && <button className={view === 'pickup' ? undefined : 'secondary'} aria-pressed={view === 'pickup'}
+        onClick={() => setView('pickup')}>Para llevar</button>}
     </nav>
-    <div hidden={view !== 'draft'}>
+    {!readOnly && <div hidden={view !== 'draft'}>
       <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={refreshTables} />
-    </div>
-    {view === 'pickup' && <PickupService supabase={supabase} />}
+    </div>}
+    {!readOnly && view === 'pickup' && <PickupService supabase={supabase} />}
     {view === 'tables' && (tableConnection === 'stale' || connection === 'stale') &&
       <p className="notice warning" role="status">Las mesas pueden estar desactualizadas. Se sincronizarán al recuperar la conexión.</p>}
     {view === 'tables' && !selected && <>
       <div className="heading">
-        <span className="eyebrow">MESERO</span>
+        <span className="eyebrow">{readOnly ? 'ADMINISTRACIÓN' : 'MESERO'}</span>
         <h1>Mesas</h1>
-        <p>Toca una mesa para ver sus comandas, tomar un pedido o liberarla.</p>
+        <p>{readOnly ? 'Toca una mesa para ver su estado y sus comandas.' : 'Toca una mesa para ver sus comandas, tomar un pedido o liberarla.'}</p>
       </div>
       {tableConnection === 'loading' && <p role="status">Cargando mesas…</p>}
       {tables && <section className="card">
@@ -114,19 +115,19 @@ export default function WaiterService({ supabase, userId }) {
     </>}
     <section hidden={!serviceVisible} aria-labelledby="service-heading">
       <div className="heading">
-        <span className="eyebrow">MESERO</span>
+        <span className="eyebrow">{readOnly ? 'ADMINISTRACIÓN' : 'MESERO'}</span>
         <h1 id="service-heading">{view === 'tables' && selected ? selected.name : 'Servicio de mesa'}</h1>
-        <p>Registra una entrega por porción. La comanda se cierra con la última entrega.</p>
+        <p>{readOnly ? 'Consulta las comandas y las porciones pendientes de esta mesa.' : 'Registra una entrega por porción. La comanda se cierra con la última entrega.'}</p>
       </div>
       {view === 'tables' && selected && <div className="card">
         <p>Estado de la mesa <strong>{labels[tableStatus(selected)]}</strong></p>
         <div className="table-actions">
           <button className="secondary" onClick={() => setSelectedId(null)}>Volver a mesas</button>
-          <button disabled={tableConnection !== 'current'} onClick={() => {
+          {!readOnly && <button disabled={tableConnection !== 'current'} onClick={() => {
             setTableSelection({ id: selected.id });
             setView('draft');
-          }}>Nuevo pedido para esta mesa</button>
-          {tableStatus(selected) !== 'free' && <button className="secondary"
+          }}>Nuevo pedido para esta mesa</button>}
+          {!readOnly && tableStatus(selected) !== 'free' && <button className="secondary"
             disabled={disabled || tableConnection !== 'current'} onClick={release}>Liberar mesa</button>}
         </div>
       </div>}
@@ -151,12 +152,12 @@ export default function WaiterService({ supabase, userId }) {
               <span className="portion-count">
                 <strong>{ready} por recoger</strong> · {item.delivered_quantity} {item.delivered_quantity === 1 ? 'entregada' : 'entregadas'} · {item.quantity - item.ready_quantity} por preparar
               </span>
-              {order.submitted_by === userId && ready > 0 && <button className="portion-button" disabled={disabled}
+              {!readOnly && ready > 0 && <button className="portion-button" disabled={disabled}
                 onClick={() => deliver(order, item)}
               >Entregar 1 porción</button>}
             </li>;
           })}</ul>
-          {order.submitted_by === userId && order.status !== 'Lista' && <button className="secondary" disabled={disabled}
+          {!readOnly && order.submitted_by === userId && order.status !== 'Lista' && <button className="secondary" disabled={disabled}
             onClick={() => cancel(order)}>Cancelar comanda</button>}
         </article>)}
       </div>
