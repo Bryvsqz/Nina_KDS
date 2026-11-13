@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import FloorPlan, { useFloorPlan } from './FloorPlan.jsx';
+import useTables from './useTables.js';
 import OrderDraft from './Waiter.jsx';
 import useServiceOrders from './useServiceOrders.js';
 import PickupService from './PickupService.jsx';
@@ -7,14 +7,14 @@ import PickupService from './PickupService.jsx';
 const labels = { free: 'Libre', occupied: 'Ocupada', ready: 'Por servir', unknown: 'Sin actualizar' };
 
 export default function WaiterService({ supabase, userId }) {
-  const [view, setView] = useState('floor');
+  const [view, setView] = useState('tables');
   const [selectedId, setSelectedId] = useState(null);
   const [tableSelection, setTableSelection] = useState(null);
-  const { plan, connection: floorConnection, refresh } = useFloorPlan(supabase);
+  const { tables, connection: tableConnection, refresh } = useTables(supabase);
   const { orders, connection, busyOrder, actionMessage, runAction } = useServiceOrders(supabase, 'waiter');
   const disabled = connection !== 'current' || busyOrder !== null;
-  const refreshFloor = useCallback(() => refresh(true), [refresh]);
-  const selected = plan?.tables.find(table => table.id === selectedId);
+  const refreshTables = useCallback(() => refresh(true), [refresh]);
+  const selected = tables?.find(table => table.id === selectedId);
   const ordersForTable = new Map();
   const readyForTable = new Map();
   let readyCount = 0;
@@ -35,7 +35,7 @@ export default function WaiterService({ supabase, userId }) {
 
   function openTable(table) {
     setSelectedId(table.id);
-    setView('floor');
+    setView('tables');
   }
 
   function renderTable(table) {
@@ -74,16 +74,16 @@ export default function WaiterService({ supabase, userId }) {
   async function release() {
     if (await runAction(selected.id, 'release_table', { p_table_id: selected.id }, {
       successMessage: `${selected.name} quedó libre.`,
-    })) refreshFloor();
+    })) refreshTables();
   }
 
-  const serviceVisible = view === 'service' || (view === 'floor' && Boolean(selected));
-  const visibleOrders = view === 'floor' && selected ? orders && (ordersForTable.get(selected.id) ?? []) : orders;
+  const serviceVisible = view === 'service' || (view === 'tables' && Boolean(selected));
+  const visibleOrders = view === 'tables' && selected ? orders && (ordersForTable.get(selected.id) ?? []) : orders;
 
   return <>
     <nav className="service-nav" aria-label="Vista de mesero">
-      <button className={view === 'floor' ? undefined : 'secondary'} aria-pressed={view === 'floor'}
-        onClick={() => { setSelectedId(null); setView('floor'); }}>Salón</button>
+      <button className={view === 'tables' ? undefined : 'secondary'} aria-pressed={view === 'tables'}
+        onClick={() => { setSelectedId(null); setView('tables'); }}>Mesas</button>
       <button className={view === 'draft' ? undefined : 'secondary'} aria-pressed={view === 'draft'}
         onClick={() => setView('draft')}>Nueva comanda</button>
       <button className={view === 'service' ? undefined : 'secondary'} aria-pressed={view === 'service'}
@@ -92,46 +92,42 @@ export default function WaiterService({ supabase, userId }) {
         onClick={() => setView('pickup')}>Para llevar</button>
     </nav>
     <div hidden={view !== 'draft'}>
-      <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={refreshFloor} />
+      <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={refreshTables} />
     </div>
     {view === 'pickup' && <PickupService supabase={supabase} />}
-    {view === 'floor' && (floorConnection === 'stale' || connection === 'stale') &&
-      <p className="notice warning" role="status">El salón puede estar desactualizado. Se sincronizará al recuperar la conexión.</p>}
-    {view === 'floor' && !selected && <>
+    {view === 'tables' && (tableConnection === 'stale' || connection === 'stale') &&
+      <p className="notice warning" role="status">Las mesas pueden estar desactualizadas. Se sincronizarán al recuperar la conexión.</p>}
+    {view === 'tables' && !selected && <>
       <div className="heading">
         <span className="eyebrow">MESERO</span>
-        <h1>Salón</h1>
+        <h1>Mesas</h1>
         <p>Toca una mesa para ver sus comandas, tomar un pedido o liberarla.</p>
       </div>
-      {floorConnection === 'loading' && <p role="status">Cargando croquis…</p>}
-      {plan && <>
-        <FloorPlan walls={plan.walls} tables={plan.tables} renderTable={renderTable} />
-        <section className="card floor-directory">
+      {tableConnection === 'loading' && <p role="status">Cargando mesas…</p>}
+      {tables && <section className="card">
           <h2>Mesas activas</h2>
-          {plan.tables.length === 0 && <p>No hay mesas activas.</p>}
-          {plan.tables.map(table => <div className="floor-table-row" key={table.id}>
+          {tables.length === 0 && <p>No hay mesas activas.</p>}
+          {tables.map(table => <div className="table-row" key={table.id}>
             {renderTable(table)}
-            {table.x === null && <span className="muted">Sin ubicar en el croquis</span>}
           </div>)}
-        </section>
-      </>}
+        </section>}
     </>}
     <section hidden={!serviceVisible} aria-labelledby="service-heading">
       <div className="heading">
         <span className="eyebrow">MESERO</span>
-        <h1 id="service-heading">{view === 'floor' && selected ? selected.name : 'Servicio de mesa'}</h1>
+        <h1 id="service-heading">{view === 'tables' && selected ? selected.name : 'Servicio de mesa'}</h1>
         <p>Registra una entrega por porción. La comanda se cierra con la última entrega.</p>
       </div>
-      {view === 'floor' && selected && <div className="card">
+      {view === 'tables' && selected && <div className="card">
         <p>Estado de la mesa <strong>{labels[tableStatus(selected)]}</strong></p>
-        <div className="floor-actions">
-          <button className="secondary" onClick={() => setSelectedId(null)}>Volver al salón</button>
-          <button disabled={floorConnection !== 'current'} onClick={() => {
+        <div className="table-actions">
+          <button className="secondary" onClick={() => setSelectedId(null)}>Volver a mesas</button>
+          <button disabled={tableConnection !== 'current'} onClick={() => {
             setTableSelection({ id: selected.id });
             setView('draft');
           }}>Nuevo pedido para esta mesa</button>
           {tableStatus(selected) !== 'free' && <button className="secondary"
-            disabled={disabled || floorConnection !== 'current'} onClick={release}>Liberar mesa</button>}
+            disabled={disabled || tableConnection !== 'current'} onClick={release}>Liberar mesa</button>}
         </div>
       </div>}
       {connection === 'stale' && <div className="notice warning" role="status">

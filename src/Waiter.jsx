@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { sortTables } from './useTables.js';
 
 function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -80,7 +81,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
         setCatalogState('error');
         return;
       }
-      setTables(tableResult.data);
+      setTables(sortTables(tableResult.data));
       setDishes(dishResult.data);
       setCatalogState('ready');
     }
