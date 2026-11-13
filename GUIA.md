@@ -1,5 +1,17 @@
 # KDS Cabada
 
+## Correcciones de usabilidad y porciones
+
+Antes de publicar esta versión, aplica `supabase/migrations/20261113230000_correcciones_ux_porciones.sql` en el SQL Editor del proyecto, después de la migración del sprint 6. La app consulta `completed_at` y llama a las funciones de corrección de porciones; publicar el frontend antes de migrar la base dejaría las colas sin cargar. Conserva las comandas existentes.
+
+1. En una base de prueba, inicia sesión como cocina, mesero y administrador en sesiones separadas. Cocina inicia una comanda, marca una porción lista y pulsa **Deshacer**. Comprueba que el conteo vuelve al valor anterior. Marca de nuevo todas las porciones listas: la comanda debe quedar visible en **Listas para entrega o retiro** y permitir corregir una porción aún no entregada.
+2. Como mesero, entrega una porción y pulsa **Deshacer**. Después entrega la última porción y comprueba **Entregas recientes**. Corrige una entrega y confirma que la comanda vuelve a **Servicio**. Si la mesa ya fue liberada, la corrección final queda bloqueada con una explicación. Ocupa de nuevo esa mesa y confirma que la comanda anterior sigue bloqueada.
+3. Comprueba que el registro `kds_private.portion_events` contiene el usuario, la comanda, el plato, el conteo anterior y el nuevo para cada marca, entrega y corrección. Intenta las RPC de corrección con roles no autorizados: deben devolver acceso denegado. Con dos sesiones, intenta corregir un conteo que ya cambió: no debe sobrescribir el cambio más reciente.
+4. En el celular del mesero, agrega un plato, recarga y comprueba que el borrador se recupera. Intenta enviar sin mesa: el error debe aparecer junto al selector y llevar el foco allí. Comprueba el historial del navegador entre **Mesas**, **Nueva comanda** y una mesa abierta.
+5. En administración, modifica un nombre de plato sin guardarlo, cambia de vista y regresa: la edición debe seguir visible. Recarga con ese cambio pendiente y comprueba que el navegador advierte antes de perderlo. Verifica también los nombres accesibles de cada fila del menú.
+
+El historial de correcciones es interno y no concede permisos de escritura directa sobre las tablas. Las entregas completadas se muestran durante diez minutos para permitir su corrección mientras la mesa siga ocupada y no se haya liberado desde esa entrega.
+
 ## Sprint 6: menú, aviso de cocina y entregas anteriores
 
 Antes de publicar este código, aplica una sola vez `supabase/migrations/20261113000000_sprint6_menu_y_entregas.sql` en el **SQL Editor** del proyecto de Supabase que usa la app. El script mantiene las comandas y el catálogo existentes.

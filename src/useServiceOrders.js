@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 
-const activeStatuses = ['Pendiente', 'En preparación'];
+const activeStatuses = ['Pendiente', 'En preparación', 'Lista'];
 const cancellationNoticeMs = 10 * 60 * 1000;
 
 export default function useServiceOrders(supabase, view) {
@@ -35,13 +35,17 @@ export default function useServiceOrders(supabase, view) {
       refreshing = true;
       const version = connectionVersion;
       const query = supabase.from('orders')
-        .select('id,created_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
+        .select('id,created_at,completed_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
         .order('created_at').order('id');
       if (view === 'kitchen') {
         const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
         query.or(`status.in.(${activeStatuses.join(',')}),and(status.eq.Cancelada,cancelled_at.gte.${since})`);
+      } else if (view === 'pickup') {
+        query.in('status', activeStatuses).eq('order_type', 'pickup');
       } else {
-        query.in('status', [...activeStatuses, 'Lista']).eq('order_type', view === 'pickup' ? 'pickup' : 'table');
+        const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
+        query.or(`status.in.(${activeStatuses.join(',')}),and(status.eq.Entregada,completed_at.gte.${since})`)
+          .eq('order_type', 'table');
       }
       const { data, error } = await query.abortSignal(AbortSignal.timeout(8000));
       refreshing = false;
@@ -82,7 +86,7 @@ export default function useServiceOrders(supabase, view) {
     };
   }, [supabase, view]);
 
-  async function runAction(orderId, name, args, { successMessage, updateOrders } = {}) {
+  async function runAction(orderId, name, args, { successMessage, updateOrders, undoAction } = {}) {
     if (runningAction.current || connection !== 'current' || !navigator.onLine) return false;
     runningAction.current = true;
     setBusyOrder(orderId);
@@ -95,7 +99,7 @@ export default function useServiceOrders(supabase, view) {
       setActionMessage({ message, warning: true });
     } else {
       if (updateOrders) setOrders(updateOrders);
-      if (successMessage) setActionMessage({ message: successMessage, warning: false });
+      if (successMessage) setActionMessage({ message: successMessage, warning: false, undoAction });
     }
     refreshQueue.current?.();
     runningAction.current = false;

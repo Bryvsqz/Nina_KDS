@@ -24,19 +24,59 @@ function readPending(prefix) {
   return null;
 }
 
+function readDraft(key) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (!saved || typeof saved !== 'object') return null;
+    return {
+      table: typeof saved.table === 'string' ? saved.table : '',
+      reference: typeof saved.reference === 'string' ? saved.reference : '',
+      lines: Array.isArray(saved.lines) ? saved.lines.filter(line =>
+        typeof line?.id === 'string' && typeof line.dishId === 'string'
+        && Number.isInteger(line.quantity) && line.quantity > 0)
+        .map(line => ({ id: line.id, dishId: line.dishId,
+          name: typeof line.name === 'string' ? line.name : '',
+          quantity: line.quantity,
+          note: typeof line.note === 'string' ? line.note : '' })) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export default function OrderDraft({ supabase, userId, pickup = false, tableSelection, onConfirmed }) {
   const storagePrefix = `kds:pending:${userId}:`;
+  const draftKey = `kds:draft:${userId}:${pickup ? 'pickup' : 'table'}`;
+  const [savedDraft] = useState(() => readDraft(draftKey));
   const [pending, setPending] = useState(() => readPending(storagePrefix));
   const [tables, setTables] = useState([]);
   const [dishes, setDishes] = useState([]);
   const [catalogState, setCatalogState] = useState('loading');
-  const [table, setTable] = useState('');
-  const [reference, setReference] = useState('');
-  const [lines, setLines] = useState([]);
+  const [table, setTable] = useState(savedDraft?.table ?? '');
+  const [reference, setReference] = useState(savedDraft?.reference ?? '');
+  const [lines, setLines] = useState(savedDraft?.lines ?? []);
   const [message, setMessage] = useState('');
+  const [formErrors, setFormErrors] = useState({});
+  const [draftStorageError, setDraftStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [canRetry, setCanRetry] = useState(false);
   const sending = useRef(false);
+  const destinationRef = useRef(null);
+  const dishesRef = useRef(null);
+
+  useEffect(() => {
+    if (pending) return;
+    try {
+      if (table || reference || lines.length) {
+        localStorage.setItem(draftKey, JSON.stringify({ table, reference, lines }));
+      } else {
+        localStorage.removeItem(draftKey);
+      }
+      setDraftStorageError(false);
+    } catch {
+      setDraftStorageError(true);
+    }
+  }, [draftKey, table, reference, lines, pending]);
 
   useEffect(() => {
     if (tableSelection) setTable(tableSelection.id);
@@ -56,19 +96,25 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
 
   const confirmAttempt = useCallback((attempt, orderId) => {
     finishAttempt(attempt);
+    try { localStorage.removeItem(draftKey); } catch {}
     if (pickup) setReference('');
-    else setTable(attempt.table);
+    else setTable('');
     setLines([]);
+    setFormErrors({});
     setMessage(`Comanda confirmada · ${orderId}`);
     onConfirmed?.();
-  }, [finishAttempt, onConfirmed, pickup]);
+  }, [draftKey, finishAttempt, onConfirmed, pickup]);
 
   useEffect(() => {
     let active = true;
     let loading = false;
 
     async function loadCatalog() {
-      if (loading || !navigator.onLine) return;
+      if (loading) return;
+      if (!navigator.onLine) {
+        if (active) setCatalogState('error');
+        return;
+      }
       loading = true;
       const signal = AbortSignal.timeout(8000);
       const [tableResult, dishResult] = await Promise.all([
@@ -134,6 +180,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
   }, [busy, confirmAttempt, pending, supabase]);
 
   function addDish(dish, separateLine = false) {
+    setFormErrors(current => ({ ...current, dishes: null }));
     const newLine = { id: newId(), dishId: dish.id, name: dish.name, quantity: 1, note: '' };
     setLines(current => {
       const matching = separateLine ? null : current.find(line => line.dishId === dish.id && !line.note.trim());
@@ -145,6 +192,24 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
   function changeQuantity(id, delta) {
     setLines(current => current.map(line => line.id === id ? { ...line, quantity: line.quantity + delta } : line)
       .filter(line => line.quantity > 0));
+  }
+
+  function discardDraft() {
+    if (!window.confirm('¿Descartar el borrador de esta comanda?')) return;
+    setTable('');
+    setReference('');
+    setLines([]);
+    setMessage('');
+    setFormErrors({});
+  }
+
+  function showFormErrors(errors, target) {
+    setFormErrors(errors);
+    requestAnimationFrame(() => {
+      const element = target === 'destination' ? destinationRef.current : dishesRef.current;
+      element?.focus();
+      element?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
   }
 
   async function send(attempt) {
@@ -178,6 +243,8 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       else setTable(attempt.table);
       setLines(attempt.lines);
       setMessage(error.message);
+    } else {
+      setMessage('No se pudo confirmar el envío. Comprueba la conexión; verificaremos el intento antes de ofrecerte reintentar.');
     }
     sending.current = false;
     setBusy(false);
@@ -189,16 +256,21 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       return;
     }
     const selectedTable = tables.find(entry => entry.id === table);
-    if (!lines.length || (pickup ? !reference.trim() : !selectedTable)) {
-      setMessage(pickup ? 'Escribe una referencia de retiro y agrega al menos un plato.'
-        : 'Selecciona una mesa activa y al menos un plato.');
+    const errors = {};
+    if (pickup ? !reference.trim() : !selectedTable) {
+      errors.destination = pickup ? 'Escribe el nombre o alias para identificar el retiro.' : 'Selecciona una mesa activa.';
+    }
+    if (!lines.length) errors.dishes = 'Agrega al menos un plato.';
+    if (Object.keys(errors).length) {
+      showFormErrors(errors, errors.destination ? 'destination' : 'dishes');
       return;
     }
     const selectedDishes = lines.map(line => dishes.find(dish => dish.id === line.dishId));
     if (selectedDishes.some(dish => !dish)) {
-      setMessage('Quita los platos que ya no están disponibles antes de enviar.');
+      showFormErrors({ dishes: 'Quita los platos que ya no están disponibles antes de enviar.' }, 'dishes');
       return;
     }
+    setFormErrors({});
     send({
       id: newId(),
       ...(pickup ? { reference: reference.trim() } : { table, tableName: selectedTable.name }),
@@ -218,30 +290,37 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       <p>{pickup ? 'Registra los pedidos recibidos por WhatsApp con un nombre corto o un alias.'
         : 'Selecciona una mesa y agrega platos al pedido.'}</p>
     </div>
-    {message && <div className="notice" role="status">{message}</div>}
-    {catalogState === 'error' && <div className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</div>}
-    {pending && <div className="notice warning" role="status">{busy ? 'Enviando comanda…' : canRetry
-      ? 'Aún no se encuentra este envío. Puedes reintentar con los mismos datos.'
-      : 'Envío por verificar. Se conservan los datos para comprobar el resultado al recuperar la conexión.'}</div>}
+    {!pending && (table || reference || lines.length > 0) && <div className="draft-save-state" role="status">
+      <span>{draftStorageError ? 'No se pudo guardar el borrador en este dispositivo.' : 'Borrador guardado en este dispositivo.'}</span>
+      <button className="text-button" onClick={discardDraft}>Descartar borrador</button>
+    </div>}
 
     <fieldset className="draft-fields" disabled={Boolean(pending)}>
       {pickup ? <section className="card">
         <h2>1. Retiro</h2>
-        <label>Referencia de retiro
-          <input value={draftReference} maxLength={60} onChange={event => setReference(event.target.value)} />
+        <label>Nombre o alias para el retiro
+          <input ref={destinationRef} value={draftReference} maxLength={60} aria-invalid={Boolean(formErrors.destination)}
+            aria-describedby={formErrors.destination ? 'destination-error' : undefined}
+            onChange={event => { setReference(event.target.value); setFormErrors(current => ({ ...current, destination: null })); }} />
         </label>
+        {formErrors.destination && <p id="destination-error" className="field-error" role="alert">{formErrors.destination}</p>}
       </section> : <section className="card">
         <h2>1. Mesa</h2>
         <label htmlFor="table">Mesa activa</label>
-        <select id="table" value={draftTable} onChange={event => setTable(event.target.value)}>
+        <select id="table" ref={destinationRef} value={draftTable} aria-invalid={Boolean(formErrors.destination)}
+          aria-describedby={formErrors.destination ? 'destination-error' : undefined}
+          onChange={event => { setTable(event.target.value); setFormErrors(current => ({ ...current, destination: null })); }}>
           <option value="">Seleccionar mesa</option>
           {draftTable && !tables.some(entry => entry.id === draftTable) && <option value={draftTable} disabled>{draftTableName || 'Mesa no disponible'}</option>}
           {tables.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
         </select>
+        {formErrors.destination && <p id="destination-error" className="field-error" role="alert">{formErrors.destination}</p>}
       </section>}
-      <section className="card">
+      <section className="card" ref={dishesRef} tabIndex={-1}>
         <h2>2. Platos</h2>
         {catalogState === 'loading' && <p>Cargando catálogo…</p>}
+        {catalogState === 'error' && <p className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</p>}
+        {formErrors.dishes && <p className="field-error" role="alert">{formErrors.dishes}</p>}
         {catalogState === 'ready' && dishes.length === 0 && <p>No hay platos disponibles.</p>}
         {dishes.map(dish => <div className="dish" key={dish.id}>
           <strong>{dish.name}</strong>
@@ -277,8 +356,12 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
           </div>;
         })}
       </fieldset>
+      {pending && <div className="notice warning" role="status">{busy ? 'Enviando comanda…' : canRetry
+        ? 'Aún no se encuentra este envío. Puedes reintentar con los mismos datos.'
+        : 'Envío por verificar. Se conservan los datos para comprobar el resultado al recuperar la conexión.'}</div>}
+      {message && <div className="notice" role="status">{message}</div>}
       <button onClick={submit} disabled={busy || (Boolean(pending) && !canRetry)}>
-        {busy ? 'Enviando…' : pending ? 'Reintentar envío' : 'Enviar comanda'}
+        {busy ? 'Enviando…' : pending ? 'Reintentar envío' : pickup ? 'Enviar pedido' : 'Enviar comanda'}
       </button>
     </section>
   </>;

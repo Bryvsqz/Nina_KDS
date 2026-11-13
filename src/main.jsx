@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import Kitchen from './Kitchen.jsx';
@@ -7,6 +7,7 @@ import OrderDraft from './Waiter.jsx';
 import TableManager from './TableManager.jsx';
 import MenuManager from './MenuManager.jsx';
 import PickupService from './PickupService.jsx';
+import useHashNavigation from './useHashNavigation.js';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -51,16 +52,21 @@ const adminViews = [
   ['draft', 'Nuevo para llevar'],
   ['pickup', 'Retiros'],
 ];
+const isAdminView = value => adminViews.some(([id]) => id === value)
+  || /^service:table:[0-9a-f-]{36}$/i.test(value);
 
-function Admin({ userId }) {
-  const [view, setView] = useState('kitchen');
+function Admin({ userId, onUnsavedMenuChange }) {
+  const [route, navigate] = useHashNavigation('admin', 'kitchen', isAdminView);
+  const view = route.startsWith('service:table:') ? 'service' : route;
   return <>
     <nav className="service-nav" aria-label="Vista de administración">
       {adminViews.map(([id, label]) => <button key={id} className={view === id ? undefined : 'secondary'}
-        aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
+        aria-pressed={view === id} onClick={() => navigate(id)}>{label}</button>)}
     </nav>
     {view === 'kitchen' && <Kitchen supabase={supabase} canStart={false} />}
-    {view === 'service' && <WaiterService supabase={supabase} userId={userId} readOnly />}
+    {view === 'service' && <WaiterService supabase={supabase} userId={userId} readOnly
+      selectedTableId={route.startsWith('service:table:') ? route.slice('service:table:'.length) : null}
+      onSelectTable={id => navigate(`service:table:${id}`)} onBackToTables={() => navigate('service')} />}
     <div hidden={view !== 'tables'}>
       <TableManager supabase={supabase} />
     </div>
@@ -68,41 +74,55 @@ function Admin({ userId }) {
       <OrderDraft supabase={supabase} userId={userId} pickup />
     </div>
     {view === 'pickup' && <PickupService supabase={supabase} />}
-    {view === 'menu' && <MenuManager supabase={supabase} />}
+    <div hidden={view !== 'menu'}>
+      <MenuManager supabase={supabase} active={view === 'menu'} onUnsavedChange={onUnsavedMenuChange} />
+    </div>
   </>;
 }
 
 function Staff({ userId }) {
   const [role, setRole] = useState(null);
-  const [profileError, setProfileError] = useState(false);
+  const [profileState, setProfileState] = useState('loading');
+  const [unsavedMenu, setUnsavedMenu] = useState(false);
+  const profileRequest = useRef(0);
+
+  const loadProfile = useCallback(async () => {
+    const request = ++profileRequest.current;
+    setProfileState('loading');
+    const { data, error } = await supabase.from('profiles').select('role').eq('id', userId)
+      .maybeSingle().abortSignal(AbortSignal.timeout(8000));
+    if (request !== profileRequest.current) return;
+    setRole(error ? null : data?.role ?? null);
+    setProfileState(error || !data?.role ? 'error' : 'ready');
+  }, [userId]);
 
   useEffect(() => {
-    let active = true;
-    async function loadProfile() {
-      const { data, error } = await supabase.from('profiles').select('role').eq('id', userId)
-        .maybeSingle().abortSignal(AbortSignal.timeout(8000));
-      if (!active) return;
-      setProfileError(Boolean(error) || !data);
-      if (!error) setRole(data?.role ?? null);
-    }
     loadProfile();
     window.addEventListener('online', loadProfile);
     return () => {
-      active = false;
+      profileRequest.current += 1;
       window.removeEventListener('online', loadProfile);
     };
-  }, [userId]);
+  }, [loadProfile]);
+
+  function signOut() {
+    if (unsavedMenu && !window.confirm('Tienes cambios del menú sin guardar. ¿Salir y descartarlos?')) return;
+    supabase.auth.signOut();
+  }
 
   return <>
     <header>
       <div className="brand">KDS <span>· Cocina y servicio</span></div>
-      <button className="secondary" onClick={() => supabase.auth.signOut()}>Salir</button>
+      <button className="secondary" onClick={signOut}>Salir</button>
     </header>
     <main>
       {role === 'waiter' && <WaiterService supabase={supabase} userId={userId} />}
       {role === 'kitchen' && <Kitchen supabase={supabase} canStart />}
-      {role === 'admin' && <Admin userId={userId} />}
-      {!role && <p role="status">{profileError ? 'No se pudo cargar la cuenta. Revisa la conexión y los permisos.' : 'Cargando cuenta…'}</p>}
+      {role === 'admin' && <Admin userId={userId} onUnsavedMenuChange={setUnsavedMenu} />}
+      {!role && <div className="card" role="status">
+        <p>{profileState === 'error' ? 'No se pudo cargar la cuenta. Revisa la conexión o pide al administrador que confirme tu rol.' : 'Cargando cuenta…'}</p>
+        {profileState === 'error' && <button onClick={loadProfile}>Reintentar</button>}
+      </div>}
     </main>
   </>;
 }

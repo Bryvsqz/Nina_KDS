@@ -21,7 +21,7 @@ export default function useTables(supabase) {
     const signal = AbortSignal.timeout(8000);
     request.current = signal;
     const { data, error } = await supabase.from('restaurant_tables')
-      .select('id,name,occupied').eq('active', true).abortSignal(signal);
+      .select('id,name,occupied,last_released_at').eq('active', true).abortSignal(signal);
     if (request.current !== signal) return;
     request.current = null;
     setConnection(error || !data ? 'stale' : 'current');

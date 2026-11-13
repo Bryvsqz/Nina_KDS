@@ -1,33 +1,64 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
-function DishRow({ dish, save, busy }) {
+function DishRow({ dish, save, busy, onDirtyChange }) {
   const [name, setName] = useState(dish.name);
   const [available, setAvailable] = useState(dish.available);
+  const [notice, setNotice] = useState(null);
+  const previous = useRef({ name: dish.name, available: dish.available });
+  const dirty = name.trim() !== dish.name || available !== dish.available;
 
-  useEffect(() => { setName(dish.name); setAvailable(dish.available); }, [dish.name, dish.available]);
+  useEffect(() => {
+    const wasDirty = name.trim() !== previous.current.name || available !== previous.current.available;
+    if (!wasDirty) { setName(dish.name); setAvailable(dish.available); }
+    previous.current = { name: dish.name, available: dish.available };
+  }, [dish.name, dish.available]);
+  useEffect(() => { onDirtyChange(dish.id, dirty); }, [dish.id, dirty, onDirtyChange]);
 
-  return <form className="table-row menu-row" onSubmit={event => {
+  return <form className="table-row menu-row" onSubmit={async event => {
     event.preventDefault();
-    save(dish.id, name, available);
+    const result = await save(dish.id, name, available);
+    setNotice(result);
   }}>
     <label>Plato
-      <input value={name} onChange={event => setName(event.target.value)} maxLength={80} required />
+      <input value={name} aria-label={`Nombre del plato ${dish.name}`} onChange={event => {
+        setName(event.target.value);
+        setNotice(null);
+      }} maxLength={80} required />
     </label>
     <label>Estado
-      <select value={String(available)} onChange={event => setAvailable(event.target.value === 'true')}>
+      <select value={String(available)} aria-label={`Estado de ${dish.name}`} onChange={event => {
+        setAvailable(event.target.value === 'true');
+        setNotice(null);
+      }}>
         <option value="true">Disponible</option>
         <option value="false">Agotado</option>
       </select>
     </label>
-    <button disabled={busy || !name.trim() || (name.trim() === dish.name && available === dish.available)}>Guardar</button>
+    <button aria-label={`Guardar cambios de ${dish.name}`} disabled={busy || !name.trim() || !dirty}>Guardar</button>
+    {notice && <p className={notice.ok ? 'row-feedback' : 'row-feedback field-error'} role="status">{notice.message}</p>}
   </form>;
 }
 
-export default function MenuManager({ supabase }) {
+export default function MenuManager({ supabase, active = true, onUnsavedChange }) {
   const [dishes, setDishes] = useState(null);
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
+  const [dirtyRows, setDirtyRows] = useState({});
+
+  const onDirtyChange = useCallback((id, dirty) => {
+    setDirtyRows(current => current[id] === dirty ? current : { ...current, [id]: dirty });
+  }, []);
+  const hasUnsavedChanges = Boolean(name.trim()) || Object.values(dirtyRows).some(Boolean);
+
+  useEffect(() => { onUnsavedChange?.(hasUnsavedChanges); }, [hasUnsavedChanges, onUnsavedChange]);
+
+  useEffect(() => {
+    if (!hasUnsavedChanges) return undefined;
+    const warn = event => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [hasUnsavedChanges]);
 
   const refresh = useCallback(async () => {
     const { data, error } = await supabase.from('dishes').select('id,name,available')
@@ -40,22 +71,24 @@ export default function MenuManager({ supabase }) {
     return true;
   }, [supabase]);
 
-  useEffect(() => { refresh(); }, [refresh]);
+  useEffect(() => { if (active) refresh(); }, [active, refresh]);
 
   async function save(id, dishName, available) {
-    if (busy) return;
+    if (busy) return { ok: false, message: 'Espera a que termine el cambio anterior.' };
     setBusy(true);
     setNotice(null);
     const { error } = await supabase.rpc('save_dish', {
       p_id: id, p_name: dishName, p_available: available,
     }).abortSignal(AbortSignal.timeout(8000));
-    if (error) setNotice({ warning: true, text: error.code === 'KD001' || error.code === '42501'
-      ? error.message : 'No se confirmó el cambio. Actualiza el menú antes de repetirlo.' });
-    else {
+    const result = error ? { ok: false, message: error.code === 'KD001' || error.code === '42501'
+      ? error.message : 'No se confirmó el cambio. Revisa el menú antes de repetirlo.' } : { ok: true, message: 'Cambios guardados.' };
+    if (error && !id) setNotice({ warning: true, text: result.message });
+    if (!error) {
       if (!id) setName('');
-      if (await refresh()) setNotice({ text: 'Menú actualizado.' });
+      if (await refresh() && !id) setNotice({ text: 'Plato agregado.' });
     }
     setBusy(false);
+    return result;
   }
 
   return <>
@@ -64,6 +97,7 @@ export default function MenuManager({ supabase }) {
       <h1>Editar menú</h1>
       <p>Agrega platos, cambia sus nombres y marca los agotados. Las comandas enviadas conservan el nombre original.</p>
     </div>
+    {hasUnsavedChanges && <p className="draft-save-state" role="status">Tienes cambios del menú sin guardar.</p>}
     {notice && <p className={notice.warning ? 'notice warning' : 'notice'} role="status">{notice.text}</p>}
     <section className="card">
       <h2>Nuevo plato</h2>
@@ -76,7 +110,7 @@ export default function MenuManager({ supabase }) {
       <h2>Platos del menú</h2>
       {!dishes && <p role="status">Cargando menú…</p>}
       {dishes?.length === 0 && <p>No hay platos registrados.</p>}
-      {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy} />)}
+      {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy} onDirtyChange={onDirtyChange} />)}
     </section>
   </>;
 }
