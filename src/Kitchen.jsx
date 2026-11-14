@@ -32,7 +32,7 @@ export default function Kitchen({ supabase, canStart }) {
       const volume = context.createGain();
       oscillator.type = 'sine';
       oscillator.frequency.value = 740;
-      volume.gain.setValueAtTime(0.08, context.currentTime);
+      volume.gain.setValueAtTime(0.3, context.currentTime);
       volume.gain.exponentialRampToValueAtTime(0.001, context.currentTime + 0.25);
       oscillator.connect(volume).connect(context.destination);
       oscillator.start();

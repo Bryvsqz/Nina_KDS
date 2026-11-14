@@ -61,7 +61,7 @@ export default function WaiterService({ supabase, userId, readOnly = false,
 
   function renderTable(table) {
     const status = tableStatus(table);
-    return <button className={`table-marker table-${status}`} onClick={() => openTable(table)}>
+    return <button key={table.id} className={`table-marker table-${status}`} onClick={() => openTable(table)}>
       <strong>{table.name}</strong>
       <span>{labels[status]}</span>
     </button>;
@@ -151,9 +151,9 @@ export default function WaiterService({ supabase, userId, readOnly = false,
       {tables && <section className="card">
           <h2>Mesas activas</h2>
           {tables.length === 0 && <p>No hay mesas activas.</p>}
-          {tables.map(table => <div className="table-row" key={table.id}>
-            {renderTable(table)}
-          </div>)}
+          <div className="tables-grid">
+            {tables.map(renderTable)}
+          </div>
         </section>}
     </>}
     <section hidden={!serviceVisible} aria-labelledby="service-heading">

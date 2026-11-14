@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sortTables } from './useTables.js';
+import { MENU_CATEGORIES } from './menuCategories.js';
 
 function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -51,6 +52,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
   const [pending, setPending] = useState(() => readPending(storagePrefix));
   const [tables, setTables] = useState([]);
   const [dishes, setDishes] = useState([]);
+  const [selectedCategory, setSelectedCategory] = useState('Platos');
   const [catalogState, setCatalogState] = useState('loading');
   const [table, setTable] = useState(savedDraft?.table ?? '');
   const [reference, setReference] = useState(savedDraft?.reference ?? '');
@@ -119,7 +121,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       const signal = AbortSignal.timeout(8000);
       const [tableResult, dishResult] = await Promise.all([
         pickup ? { data: [] } : supabase.from('restaurant_tables').select('id,name').eq('active', true).order('name').abortSignal(signal),
-        supabase.from('dishes').select('id,name').eq('available', true).order('name').abortSignal(signal),
+        supabase.from('dishes').select('id,name,category').eq('available', true).order('name').abortSignal(signal),
       ]);
       loading = false;
       if (!active) return;
@@ -260,14 +262,14 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     if (pickup ? !reference.trim() : !selectedTable) {
       errors.destination = pickup ? 'Escribe el nombre o alias para identificar el retiro.' : 'Selecciona una mesa activa.';
     }
-    if (!lines.length) errors.dishes = 'Agrega al menos un plato.';
+    if (!lines.length) errors.dishes = 'Agrega al menos un producto.';
     if (Object.keys(errors).length) {
       showFormErrors(errors, errors.destination ? 'destination' : 'dishes');
       return;
     }
     const selectedDishes = lines.map(line => dishes.find(dish => dish.id === line.dishId));
     if (selectedDishes.some(dish => !dish)) {
-      showFormErrors({ dishes: 'Quita los platos que ya no están disponibles antes de enviar.' }, 'dishes');
+      showFormErrors({ dishes: 'Quita los productos que ya no están disponibles antes de enviar.' }, 'dishes');
       return;
     }
     setFormErrors({});
@@ -288,7 +290,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       <span className="eyebrow">OPERACIÓN</span>
       <h1>{pickup ? 'Nuevo pedido para llevar' : 'Nueva comanda'}</h1>
       <p>{pickup ? 'Registra los pedidos recibidos por WhatsApp con un nombre corto o un alias.'
-        : 'Selecciona una mesa y agrega platos al pedido.'}</p>
+        : 'Selecciona una mesa y agrega productos al pedido.'}</p>
     </div>
     {!pending && (table || reference || lines.length > 0) && <div className="draft-save-state" role="status">
       <span>{draftStorageError ? 'No se pudo guardar el borrador en este dispositivo.' : 'Borrador guardado en este dispositivo.'}</span>
@@ -317,12 +319,18 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
         {formErrors.destination && <p id="destination-error" className="field-error" role="alert">{formErrors.destination}</p>}
       </section>}
       <section className="card" ref={dishesRef} tabIndex={-1}>
-        <h2>2. Platos</h2>
+        <h2>2. Menú</h2>
         {catalogState === 'loading' && <p>Cargando catálogo…</p>}
         {catalogState === 'error' && <p className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</p>}
         {formErrors.dishes && <p className="field-error" role="alert">{formErrors.dishes}</p>}
-        {catalogState === 'ready' && dishes.length === 0 && <p>No hay platos disponibles.</p>}
-        {dishes.map(dish => <div className="dish" key={dish.id}>
+        <div className="menu-categories" aria-label="Categorías del menú">
+          {MENU_CATEGORIES.map(value => <button key={value} type="button"
+            className={selectedCategory === value ? undefined : 'secondary'}
+            aria-pressed={selectedCategory === value} onClick={() => setSelectedCategory(value)}>{value}</button>)}
+        </div>
+        {catalogState === 'ready' && !dishes.some(dish => dish.category === selectedCategory) &&
+          <p>No hay productos disponibles en {selectedCategory}.</p>}
+        {dishes.filter(dish => dish.category === selectedCategory).map(dish => <div className="dish" key={dish.id}>
           <strong>{dish.name}</strong>
           <button className="secondary" aria-label={`Agregar ${dish.name}`} onClick={() => addDish(dish)}>Agregar</button>
         </div>)}
@@ -332,7 +340,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     <section className="card">
       <h2>3. Revisa y envía</h2>
       <p><strong>{pickup ? draftReference || 'Referencia pendiente' : draftTableName || 'Mesa pendiente'}</strong></p>
-      {draftLines.length === 0 && <p>Agrega platos para ver el resumen.</p>}
+      {draftLines.length === 0 && <p>Agrega productos para ver el resumen.</p>}
       <fieldset className="draft-fields" disabled={Boolean(pending)}>
         {draftLines.map((line, index) => {
           const dish = dishes.find(entry => entry.id === line.dishId);

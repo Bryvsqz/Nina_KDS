@@ -1,5 +1,13 @@
 # KDS Cabada
 
+## Categorías del menú y vista de mesas
+
+Antes de publicar este frontend, aplica `supabase/migrations/20261113233000_categorias_menu.sql` en el SQL Editor del mismo proyecto de Supabase, después de las migraciones anteriores. Los productos existentes quedan en **Platos**. El cambio conserva la función anterior de guardado para las pestañas que todavía tengan la versión previa abierta.
+
+1. Como administrador, entra en **Editar menú** y agrega un producto en cada categoría: **Platos**, **Bebidas**, **Agregados** y **Especiales**. Cambia la categoría de uno ya registrado, guarda y recarga para comprobar que se conservó.
+2. Como mesero, abre **Nueva comanda** y **Nuevo pedido para llevar**. Cambia entre las cuatro categorías y comprueba que cada producto aparece donde corresponde y se puede agregar al pedido.
+3. En un celular, comprueba que **Mesas** muestra dos columnas y que cada botón se puede tocar con facilidad. En PC, comprueba que se distribuyen en varias columnas. En cocina, activa el aviso sonoro y envía una comanda nueva para comprobar el volumen en el dispositivo que se usará durante el servicio.
+
 ## Correcciones de usabilidad y porciones
 
 Antes de publicar esta versión, aplica `supabase/migrations/20261113230000_correcciones_ux_porciones.sql` en el SQL Editor del proyecto, después de la migración del sprint 6. La app consulta `completed_at` y llama a las funciones de corrección de porciones; publicar el frontend antes de migrar la base dejaría las colas sin cargar. Conserva las comandas existentes.
