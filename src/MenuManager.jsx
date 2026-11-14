@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MENU_CATEGORIES } from './menuCategories.js';
+import LoadingStatus from './LoadingStatus.jsx';
 
-function DishRow({ dish, save, busy, onDirtyChange }) {
+function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
   const [name, setName] = useState(dish.name);
   const [available, setAvailable] = useState(dish.available);
   const [category, setCategory] = useState(dish.category);
@@ -19,6 +20,7 @@ function DishRow({ dish, save, busy, onDirtyChange }) {
 
   return <form className="table-row menu-row" onSubmit={async event => {
     event.preventDefault();
+    setNotice(null);
     const result = await save(dish.id, name, available, category);
     setNotice(result);
   }}>
@@ -45,8 +47,11 @@ function DishRow({ dish, save, busy, onDirtyChange }) {
         <option value="false">Agotado</option>
       </select>
     </label>
-    <button aria-label={`Guardar cambios de ${dish.name}`} disabled={busy || !name.trim() || !dirty}>Guardar</button>
-    {notice && <p className={notice.ok ? 'row-feedback' : 'row-feedback field-error'} role="status">{notice.message}</p>}
+    <button aria-label={busyItem === dish.id ? `Guardando cambios de ${dish.name}` : `Guardar cambios de ${dish.name}`}
+      aria-busy={busyItem === dish.id} disabled={busy || !name.trim() || !dirty}>
+      {busyItem === dish.id ? 'Guardando…' : 'Guardar'}
+    </button>
+    {notice && <p className={notice.ok ? 'row-feedback success' : 'row-feedback field-error'} role={notice.ok ? 'status' : 'alert'}>{notice.message}</p>}
   </form>;
 }
 
@@ -55,8 +60,10 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Platos');
   const [busy, setBusy] = useState(false);
+  const [busyItem, setBusyItem] = useState(null);
   const [notice, setNotice] = useState(null);
   const [dirtyRows, setDirtyRows] = useState({});
+  const saving = useRef(false);
 
   const onDirtyChange = useCallback((id, dirty) => {
     setDirtyRows(current => current[id] === dirty ? current : { ...current, [id]: dirty });
@@ -86,8 +93,10 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   useEffect(() => { if (active) refresh(); }, [active, refresh]);
 
   async function save(id, dishName, available, dishCategory) {
-    if (busy) return { ok: false, message: 'Espera a que termine el cambio anterior.' };
+    if (saving.current) return { ok: false, message: 'Espera a que termine el cambio anterior.' };
+    saving.current = true;
     setBusy(true);
+    setBusyItem(id ?? 'new');
     setNotice(null);
     const { error } = await supabase.rpc('save_menu_item', {
       p_id: id, p_name: dishName, p_available: available, p_category: dishCategory,
@@ -100,6 +109,8 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
       if (await refresh() && !id) setNotice({ text: 'Producto agregado.' });
     }
     setBusy(false);
+    setBusyItem(null);
+    saving.current = false;
     return result;
   }
 
@@ -110,7 +121,7 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
       <p>Agrega productos, elige su categoría, cambia sus nombres y marca los agotados. Las comandas enviadas conservan el nombre original.</p>
     </div>
     {hasUnsavedChanges && <p className="draft-save-state" role="status">Tienes cambios del menú sin guardar.</p>}
-    {notice && <p className={notice.warning ? 'notice warning' : 'notice'} role="status">{notice.text}</p>}
+    {notice && <p className={notice.warning ? 'notice warning' : 'notice success'} role={notice.warning ? 'alert' : 'status'}>{notice.text}</p>}
     <section className="card">
       <h2>Nuevo producto</h2>
       <form className="table-controls" onSubmit={event => { event.preventDefault(); save(null, name, true, category); }}>
@@ -120,14 +131,17 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
             {MENU_CATEGORIES.map(value => <option key={value} value={value}>{value}</option>)}
           </select>
         </label>
-        <button disabled={busy || !name.trim()}>Agregar producto</button>
+        <button disabled={busy || !name.trim()} aria-busy={busyItem === 'new'}>
+          {busyItem === 'new' ? 'Agregando…' : 'Agregar producto'}
+        </button>
       </form>
     </section>
     <section className="card">
       <h2>Productos del menú</h2>
-      {!dishes && <p role="status">Cargando menú…</p>}
+      {!dishes && <LoadingStatus>Cargando menú…</LoadingStatus>}
       {dishes?.length === 0 && <p>No hay productos registrados.</p>}
-      {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy} onDirtyChange={onDirtyChange} />)}
+      {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy}
+        busyItem={busyItem} onDirtyChange={onDirtyChange} />)}
     </section>
   </>;
 }

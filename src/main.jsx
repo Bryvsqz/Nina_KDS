@@ -8,6 +8,7 @@ import TableManager from './TableManager.jsx';
 import MenuManager from './MenuManager.jsx';
 import PickupService from './PickupService.jsx';
 import useHashNavigation from './useHashNavigation.js';
+import LoadingStatus from './LoadingStatus.jsx';
 import './style.css';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
@@ -17,9 +18,12 @@ const supabase = url && key ? createClient(url, key) : null;
 function Login() {
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
 
   async function login(event) {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     const fields = new FormData(event.currentTarget);
     setMessage('');
     setBusy(true);
@@ -28,6 +32,7 @@ function Login() {
       password: fields.get('password'),
     });
     setBusy(false);
+    submitting.current = false;
     if (error) setMessage('No se pudo iniciar sesión. Revisa el correo y la contraseña.');
   }
 
@@ -38,9 +43,9 @@ function Login() {
     <form onSubmit={login}>
       <label>Correo<input name="email" type="email" autoComplete="username" required /></label>
       <label>Contraseña<input name="password" type="password" autoComplete="current-password" required /></label>
-      <button disabled={busy}>Ingresar</button>
+      <button disabled={busy} aria-busy={busy}>{busy ? 'Ingresando…' : 'Ingresar'}</button>
     </form>
-    {message && <p role="status">{message}</p>}
+    {message && <p className="field-error" role="alert">{message}</p>}
   </main>;
 }
 
@@ -119,8 +124,10 @@ function Staff({ userId }) {
       {role === 'waiter' && <WaiterService supabase={supabase} userId={userId} />}
       {role === 'kitchen' && <Kitchen supabase={supabase} canStart />}
       {role === 'admin' && <Admin userId={userId} onUnsavedMenuChange={setUnsavedMenu} />}
-      {!role && <div className="card" role="status">
-        <p>{profileState === 'error' ? 'No se pudo cargar la cuenta. Revisa la conexión o pide al administrador que confirme tu rol.' : 'Cargando cuenta…'}</p>
+      {!role && <div className="card">
+        {profileState === 'error'
+          ? <p role="alert">No se pudo cargar la cuenta. Revisa la conexión o pide al administrador que confirme tu rol.</p>
+          : <LoadingStatus>Cargando cuenta…</LoadingStatus>}
         {profileState === 'error' && <button onClick={loadProfile}>Reintentar</button>}
       </div>}
     </main>
@@ -137,7 +144,7 @@ function App() {
   }, []);
 
   if (!supabase) return <main><h1>Configuración pendiente</h1><p>Completa las variables de Supabase siguiendo la guía del proyecto.</p></main>;
-  if (session === undefined) return <main><p role="status">Cargando sesión…</p></main>;
+  if (session === undefined) return <main><LoadingStatus>Cargando sesión…</LoadingStatus></main>;
   if (!session) return <Login />;
   return <Staff key={session.user.id} userId={session.user.id} />;
 }

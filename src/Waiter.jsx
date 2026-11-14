@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { sortTables } from './useTables.js';
 import { MENU_CATEGORIES } from './menuCategories.js';
+import LoadingStatus from './LoadingStatus.jsx';
 
 function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -57,7 +58,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
   const [table, setTable] = useState(savedDraft?.table ?? '');
   const [reference, setReference] = useState(savedDraft?.reference ?? '');
   const [lines, setLines] = useState(savedDraft?.lines ?? []);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState(null);
   const [formErrors, setFormErrors] = useState({});
   const [draftStorageError, setDraftStorageError] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -103,7 +104,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     else setTable('');
     setLines([]);
     setFormErrors({});
-    setMessage(`Comanda confirmada · ${orderId}`);
+    setMessage({ text: `Comanda confirmada · ${orderId}`, warning: false });
     onConfirmed?.();
   }, [draftKey, finishAttempt, onConfirmed, pickup]);
 
@@ -166,7 +167,10 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       checking = false;
       if (!active || sending.current || version !== connectionVersion) return;
       if (data && !error) confirmAttempt(pending, data);
-      else setCanRetry(!error);
+      else {
+        setCanRetry(!error);
+        if (!error) setMessage(null);
+      }
     }
 
     verify();
@@ -201,7 +205,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     setTable('');
     setReference('');
     setLines([]);
-    setMessage('');
+    setMessage(null);
     setFormErrors({});
   }
 
@@ -219,7 +223,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     try {
       localStorage.setItem(storagePrefix + attempt.id, JSON.stringify(attempt));
     } catch {
-      setMessage('Activa el almacenamiento del navegador para conservar el intento antes de enviarlo.');
+      setMessage({ text: 'Activa el almacenamiento del navegador para conservar el intento antes de enviarlo.', warning: true });
       return;
     }
 
@@ -227,7 +231,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
     setPending(attempt);
     setCanRetry(false);
     setBusy(true);
-    setMessage('');
+    setMessage(null);
     const destination = pickup
       ? { p_pickup_reference: attempt.reference }
       : { p_table_id: attempt.table };
@@ -244,9 +248,9 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       if (pickup) setReference(attempt.reference);
       else setTable(attempt.table);
       setLines(attempt.lines);
-      setMessage(error.message);
+      setMessage({ text: error.message, warning: true });
     } else {
-      setMessage('No se pudo confirmar el envío. Comprueba la conexión; verificaremos el intento antes de ofrecerte reintentar.');
+      setMessage({ text: 'No se pudo confirmar el envío. Comprueba la conexión; verificaremos el intento antes de ofrecerte reintentar.', warning: true });
     }
     sending.current = false;
     setBusy(false);
@@ -320,7 +324,7 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
       </section>}
       <section className="card" ref={dishesRef} tabIndex={-1}>
         <h2>2. Menú</h2>
-        {catalogState === 'loading' && <p>Cargando catálogo…</p>}
+        {catalogState === 'loading' && <LoadingStatus>Cargando catálogo…</LoadingStatus>}
         {catalogState === 'error' && <p className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</p>}
         {formErrors.dishes && <p className="field-error" role="alert">{formErrors.dishes}</p>}
         <div className="menu-categories" aria-label="Categorías del menú">
@@ -364,11 +368,11 @@ export default function OrderDraft({ supabase, userId, pickup = false, tableSele
           </div>;
         })}
       </fieldset>
-      {pending && <div className="notice warning" role="status">{busy ? 'Enviando comanda…' : canRetry
+      {pending && !busy && !message && <div className="notice warning" role="status">{canRetry
         ? 'Aún no se encuentra este envío. Puedes reintentar con los mismos datos.'
         : 'Envío por verificar. Se conservan los datos para comprobar el resultado al recuperar la conexión.'}</div>}
-      {message && <div className="notice" role="status">{message}</div>}
-      <button onClick={submit} disabled={busy || (Boolean(pending) && !canRetry)}>
+      {message && <div className={message.warning ? 'notice warning' : 'notice success'} role={message.warning ? 'alert' : 'status'}>{message.text}</div>}
+      <button onClick={submit} disabled={busy || (Boolean(pending) && !canRetry)} aria-busy={busy}>
         {busy ? 'Enviando…' : pending ? 'Reintentar envío' : pickup ? 'Enviar pedido' : 'Enviar comanda'}
       </button>
     </section>

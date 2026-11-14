@@ -7,6 +7,7 @@ export default function useServiceOrders(supabase, view) {
   const [orders, setOrders] = useState(null);
   const [connection, setConnection] = useState('loading');
   const [busyOrder, setBusyOrder] = useState(null);
+  const [busyAction, setBusyAction] = useState(null);
   const [actionMessage, setActionMessage] = useState(null);
   const runningAction = useRef(false);
   const refreshQueue = useRef(null);
@@ -90,6 +91,7 @@ export default function useServiceOrders(supabase, view) {
     if (runningAction.current || connection !== 'current' || !navigator.onLine) return false;
     runningAction.current = true;
     setBusyOrder(orderId);
+    setBusyAction({ orderId, name, itemId: args.p_item_id ?? null });
     setActionMessage(null);
     const { error } = await supabase.rpc(name, args).abortSignal(AbortSignal.timeout(8000));
     if (error) {
@@ -104,8 +106,12 @@ export default function useServiceOrders(supabase, view) {
     refreshQueue.current?.();
     runningAction.current = false;
     setBusyOrder(null);
+    setBusyAction(null);
     return !error;
   }
 
-  return { orders, connection, busyOrder, actionMessage, runAction };
+  const isActionBusy = (orderId, name, itemId = null) => busyAction?.orderId === orderId
+    && busyAction.name === name && busyAction.itemId === itemId;
+
+  return { orders, connection, busyOrder, actionMessage, runAction, isActionBusy };
 }
