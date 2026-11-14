@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile, readdir } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
+import { PGlite } from '@electric-sql/pglite';
+
+test('migraciones y ciclo de cuentas con autorización real de PostgreSQL', async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    create schema auth;
+    create table auth.users(id uuid primary key, email text);
+    create function auth.uid() returns uuid language sql stable as
+      $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+    grant usage on schema auth to authenticated, anon;
+    create publication supabase_realtime;
+  `);
+  // pgcrypto is not bundled by PGlite; gen_random_uuid is built into PostgreSQL.
+  const initial = (await readFile(new URL('../supabase/sprint1.sql', import.meta.url), 'utf8'))
+    .replace('create extension if not exists pgcrypto;', '');
+  await db.exec(initial);
+  const migrationDir = new URL('../supabase/migrations/', import.meta.url);
+  const migrations = (await readdir(migrationDir)).filter(name => name.endsWith('.sql')).sort();
+  for (const name of migrations) await db.exec(await readFile(new URL(name, migrationDir), 'utf8'));
+
+  const actors = Object.fromEntries(['admin', 'waiter', 'otherWaiter', 'kitchen', 'unknown'].map(role => [role, randomUUID()]));
+  for (const [role, id] of Object.entries(actors)) {
+    await db.query('insert into auth.users(id) values ($1)', [id]);
+    if (role !== 'unknown') await db.query('insert into public.profiles(id, role) values ($1, $2)', [id, role === 'otherWaiter' ? 'waiter' : role]);
+  }
+  async function as(actor = 'waiter') {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [actors[actor] ?? '']);
+    await db.exec(`set role ${actor === 'anon' ? 'anon' : 'authenticated'}`);
+  }
+  async function rpc(name, values = [], actor = 'waiter') {
+    await as(actor);
+    return (await db.query(`select public.${name}(${values.map((_, i) => `$${i + 1}`).join(',')}) as result`, values)).rows[0].result;
+  }
+  const rejects = (promise, pattern = /Acceso denegado|permission denied/) => assert.rejects(promise, pattern);
+  const owner = async (sql, params = []) => { await db.exec('reset role'); return db.query(sql, params); };
+  const table = (await owner("select id from public.restaurant_tables where name = 'Mesa 1'")).rows[0].id;
+  const dish = (await owner("select id from public.dishes where name = 'Hamburguesa'")).rows[0].id;
+  const account = () => rpc('get_table_account', [table]);
+  const save = (price, actor = 'admin') => rpc('save_menu_item', [dish, 'Hamburguesa', true, 'Platos', price], actor);
+  async function submit(quantity = 1, actor = 'waiter', request = randomUUID()) {
+    const epoch = (await owner('select last_released_at from public.restaurant_tables where id = $1', [table])).rows[0].last_released_at;
+    return rpc('submit_order', [request, table, JSON.stringify([{ dish_id: dish, quantity }]), epoch], actor);
+  }
+  async function complete(orderId, actor = 'waiter') {
+    await rpc('start_preparation', [orderId], 'kitchen');
+    const items = (await owner('select id, quantity from public.order_items where order_id = $1', [orderId])).rows;
+    for (const item of items) {
+      for (let i = 0; i < item.quantity; i++) await rpc('mark_portion_ready', [item.id, i], 'kitchen');
+      for (let i = 0; i < item.quantity; i++) await rpc('deliver_portion', [item.id, i], actor);
+    }
+    return items[0].id;
+  }
+  async function payCurrent() {
+    const bill = (await account()).bills.find(b => b.status === 'open');
+    return rpc('mark_bill_paid', [bill.id, bill.version]);
+  }
+
+  await t.test('la migración conserva precios desconocidos y no activa cuentas', async () => {
+    assert.equal((await rpc('get_billing_status', [], 'admin')).enabled, false);
+    assert.equal((await owner('select price from public.dishes where id = $1', [dish])).rows[0].price, null);
+    await rejects(rpc('enable_table_billing', [], 'admin'), /Asigna un precio/);
+  });
+  await t.test('validación de precio y permisos, incluidas funciones privadas', async () => {
+    for (const price of ['-1', '1.234', 'NaN', 'Infinity', '100000000', null]) await rejects(save(price), /precio/);
+    for (const actor of ['waiter', 'kitchen', 'unknown', 'anon']) await rejects(save('10.50', actor));
+    for (const actor of ['waiter', 'kitchen', 'unknown', 'anon']) await rejects(rpc('enable_table_billing', [], actor));
+    for (const actor of ['kitchen', 'unknown', 'anon']) await rejects(rpc('get_table_account', [table], actor));
+    await as('waiter');
+    await rejects(db.query('select kds_private.submit_order_service($1,$2,$3,null,\'table\')', [randomUUID(), table, '[]']));
+    await rejects(db.query('select kds_private.lock_order_bill($1)', [randomUUID()]));
+    await rejects(db.query('update public.dishes set price = 0 where id = $1', [dish]));
+    await save('0');
+    assert.equal((await owner('select price from public.dishes where id = $1', [dish])).rows[0].price, '0.00');
+    await save('10.50');
+    await rpc('save_menu_item', [null, 'Agua', true, 'Bebidas', '1.00'], 'admin');
+    await owner('update public.dishes set price = 12 where available and price is null');
+  });
+  await t.test('preactivación mantiene servicio, retiro y liberación antiguos', async () => {
+    const legacy = await rpc('submit_order', [randomUUID(), table, JSON.stringify([{ dish_id: dish, quantity: 1 }])]);
+    assert.equal((await owner('select bill_id from public.orders where id = $1', [legacy])).rows[0].bill_id, null);
+    await rejects(rpc('enable_table_billing', [], 'admin'), /Libera todas/);
+    await rpc('cancel_order', [legacy]);
+    await rpc('release_table', [table]);
+    const pickup = await rpc('submit_pickup_order', [randomUUID(), 'Prueba retiro', JSON.stringify([{ dish_id: dish, quantity: 1 }])], 'admin');
+    await rpc('start_preparation', [pickup], 'kitchen');
+    const item = (await owner('select id from public.order_items where order_id = $1', [pickup])).rows[0].id;
+    await rpc('mark_portion_ready', [item, 0], 'kitchen');
+    await rpc('complete_pickup', [pickup], 'admin');
+  });
+  await t.test('activación exige salón libre y conserva historial sin cuentas', async () => {
+    await rpc('enable_table_billing', [], 'admin');
+    await rpc('enable_table_billing', [], 'admin');
+    assert.equal((await rpc('get_billing_status', [], 'admin')).enabled, true);
+    assert.equal((await account()).bills.length, 0);
+    await rejects(rpc('submit_order', [randomUUID(), table, JSON.stringify([{ dish_id: dish, quantity: 1 }])]), /Actualiza la app/);
+    await rejects(rpc('create_order', [table, JSON.stringify([{ dish_id: dish, quantity: 1 }])]), /Actualiza la app/);
+    await rpc('save_menu_item', [dish, 'Hamburguesa', true, 'Platos'], 'admin');
+    assert.equal((await owner('select price from public.dishes where id = $1', [dish])).rows[0].price, '10.50');
+    await rejects(rpc('save_dish', [null, 'Producto antiguo sin precio', true], 'admin'), /Asigna un precio/);
+    await rpc('save_menu_item', [null, 'Cortesía', true, 'Especiales', '0.00'], 'admin');
+  });
+
+  let firstOrder, firstItem, visit, billId;
+  await t.test('varios meseros acumulan pedidos; reintentar no duplica y se bloquea pago incompleto', async () => {
+    const request = randomUUID();
+    firstOrder = await submit(2, 'waiter', request);
+    assert.equal(await submit(2, 'waiter', request), firstOrder);
+    const otherOrder = await submit(1, 'otherWaiter');
+    let current = await account();
+    visit = current.visit_id;
+    billId = current.bills[0].id;
+    assert.equal(current.bills.length, 1);
+    assert.equal(Number(current.total_due), 31.5);
+    await rejects(rpc('mark_bill_paid', [billId, current.bills[0].version]), /Termina de preparar/);
+    await rejects(rpc('release_table', [table, visit]), /Cierra todas/);
+    await rejects(rpc('release_table', [table]), /Actualiza la app/);
+    firstItem = await complete(firstOrder, 'otherWaiter');
+    await complete(otherOrder);
+    await owner("update public.orders set completed_at = now() - interval '1 hour' where id = $1", [firstOrder]);
+    current = await rpc('get_table_account', [table], 'otherWaiter');
+    assert.equal(Number(current.total_due), 31.5);
+    assert.equal(current.bills[0].has_pending, false);
+  });
+  await t.test('cambios del menú no revalorizan consumos; cancelación cobra solo entregas', async () => {
+    await save('15.00');
+    await rpc('save_dish', [dish, 'Hamburguesa nueva', true], 'admin');
+    const partial = await submit(3);
+    const item = (await owner('select * from public.order_items where order_id = $1', [partial])).rows[0];
+    assert.equal(item.unit_price, '15.00');
+    await rpc('start_preparation', [partial], 'kitchen');
+    await rpc('mark_portion_ready', [item.id, 0], 'kitchen');
+    await rpc('deliver_portion', [item.id, 0]);
+    const before = (await account()).bills[0].version;
+    await rpc('cancel_order', [partial]);
+    const current = await account();
+    assert.equal(Number(current.total_due), 46.5);
+    const line = current.bills[0].items.find(line => line.id === item.id);
+    assert.equal(line.quantity, 1);
+    assert.equal(Number(line.subtotal), 15);
+    assert.equal(current.bills[0].items.find(line => line.id === firstItem).dish_name, 'Hamburguesa');
+    await rejects(rpc('mark_bill_paid', [billId, before]), /cuenta cambió/);
+  });
+  await t.test('pago auditado, idempotente y separado de limpieza; cuenta cerrada no admite correcciones', async () => {
+    const current = await account();
+    for (const actor of ['admin', 'kitchen', 'unknown', 'anon']) await rejects(rpc('mark_bill_paid', [billId, current.bills[0].version], actor));
+    const paid = await payCurrent();
+    assert.equal(Number(paid.total), 46.5);
+    assert.deepEqual(await rpc('mark_bill_paid', [billId, current.bills[0].version]), paid);
+    const state = (await rpc('get_service_tables')).find(row => row.id === table);
+    assert.equal(state.occupied, true);
+    assert.equal(state.paid, true);
+    assert.equal(state.has_open_bill, false);
+    const row = (await owner('select * from public.table_bills where id = $1', [billId])).rows[0];
+    assert.equal(row.paid_by, actors.waiter);
+    await rejects(rpc('undo_deliver_portion', [firstItem, 2]), /pagada/);
+    await rejects(rpc('undo_portion_ready', [firstItem, 2], 'kitchen'), /pagada/);
+    await rejects(rpc('cancel_order', [firstOrder]), /pagada/);
+    await rejects(rpc('undo_deliver_portion', [firstItem, 2], 'unknown'));
+    await rejects(rpc('release_table', [table, visit], 'admin'));
+  });
+  await t.test('consumo después del pago abre cuenta adicional; pago anterior no la salda', async () => {
+    const extra = await submit();
+    let current = await account();
+    assert.equal(current.visit_id, visit);
+    assert.equal(current.bills.length, 2);
+    assert.equal(Number(current.total_paid), 46.5);
+    assert.equal(Number(current.total_due), 15);
+    await rpc('mark_bill_paid', [billId, 0]);
+    assert.equal(Number((await account()).total_due), 15);
+    await rejects(rpc('release_table', [table, visit]), /Cierra todas/);
+    await complete(extra);
+    await payCurrent();
+    await rpc('release_table', [table, visit]);
+    current = await account();
+    assert.equal(current.visit_id, null);
+    assert.equal(current.bills.length, 0);
+  });
+  await t.test('visita nueva independiente; reintento de liberación anterior no libera clientes nuevos', async () => {
+    const newOrder = await submit();
+    let current = await account();
+    assert.notEqual(current.visit_id, visit);
+    assert.equal(current.bills.length, 1);
+    assert.equal(Number(current.total_paid), 0);
+    assert.equal(Number(current.total_due), 15);
+    await rejects(rpc('submit_order', [randomUUID(), table, JSON.stringify([{ dish_id: dish, quantity: 1 }]), null]), /Vuelve a seleccionar/);
+    await rpc('release_table', [table, visit]);
+    assert.equal((await rpc('get_service_tables')).find(row => row.id === table).occupied, true);
+    await rpc('cancel_order', [newOrder]);
+    current = await account();
+    assert.equal(Number(current.total_due), 0);
+    assert.equal(Number((await payCurrent()).total), 0);
+    await rpc('release_table', [table, current.visit_id]);
+  });
+  await t.test('pedido antes del pago invalida versión; pago antes del pedido abre otra cuenta', async () => {
+    const order = await submit();
+    await complete(order);
+    const stale = (await account()).bills[0];
+    const next = await submit();
+    await rejects(rpc('mark_bill_paid', [stale.id, stale.version]), /cuenta cambió/);
+    await rpc('cancel_order', [next]);
+    await payCurrent();
+    await submit();
+    assert.equal((await account()).bills.filter(row => row.status === 'open').length, 1);
+    assert.equal((await account()).bills.filter(row => row.status === 'paid').length, 1);
+  });
+  await t.test('RLS impide acceso de cocina a cuentas y escritura directa de meseros', async () => {
+    await as('kitchen');
+    assert.equal((await db.query('select * from public.table_bills')).rows.length, 0);
+    assert.equal((await db.query('select * from public.table_visits')).rows.length, 0);
+    await as('waiter');
+    await rejects(db.query("update public.table_bills set status = 'paid'"));
+    await rejects(db.query('delete from public.table_visits'));
+    await rejects(db.query('select * from kds_private.billing_settings'));
+  });
+  await t.test('los auxiliares elevados y las implementaciones anteriores no son ejecutables por clientes', async () => {
+    const exposed = await owner(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'kds_private' and (p.proname like '%_service' or p.proname in
+        ('lock_order_bill', 'require_billing_staff', 'check_menu_price', 'bump_bill_version'))
+      and (has_function_privilege('authenticated', p.oid, 'EXECUTE') or has_function_privilege('anon', p.oid, 'EXECUTE'))`);
+    assert.deepEqual(exposed.rows, []);
+    const elevatedEndpoints = await owner(`select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'public' and p.proname in ('get_billing_status','enable_table_billing','get_service_tables',
+        'get_table_account','mark_bill_paid','save_menu_item','release_table','submit_order','start_preparation') and p.prosecdef`);
+    assert.deepEqual(elevatedEndpoints.rows, []);
+  });
+});

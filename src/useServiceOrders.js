@@ -36,7 +36,7 @@ export default function useServiceOrders(supabase, view) {
       refreshing = true;
       const version = connectionVersion;
       const query = supabase.from('orders')
-        .select('id,created_at,completed_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
+        .select('id,created_at,completed_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,bill_id,bill:table_bills(status),order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
         .order('created_at').order('id');
       if (view === 'kitchen') {
         const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
@@ -71,6 +71,7 @@ export default function useServiceOrders(supabase, view) {
     const channel = supabase.channel(`kds-orders:${view}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, refresh)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'table_bills' }, refresh)
       .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
     const timer = setInterval(refresh, 3000);
     window.addEventListener('offline', markOffline);

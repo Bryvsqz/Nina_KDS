@@ -20,8 +20,7 @@ export default function useTables(supabase) {
     if (request.current && !force) return;
     const signal = AbortSignal.timeout(8000);
     request.current = signal;
-    const { data, error } = await supabase.from('restaurant_tables')
-      .select('id,name,occupied,last_released_at').eq('active', true).abortSignal(signal);
+    const { data, error } = await supabase.rpc('get_service_tables').abortSignal(signal);
     if (request.current !== signal) return;
     request.current = null;
     setConnection(error || !data ? 'stale' : 'current');

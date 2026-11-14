@@ -1,5 +1,36 @@
 # KDS Cabada
 
+## Precios y cuentas de mesa
+
+### Preparar y activar
+
+1. Aplica `supabase/migrations/20261114020132_precios_y_cuentas_de_mesa.sql` en el SQL Editor del proyecto, después de las migraciones anteriores y **antes de publicar este frontend**. El script conserva los datos y deja las cuentas desactivadas. Los precios desconocidos permanecen vacíos; nunca se convierten en cero.
+2. Publica el frontend. Como administrador, entra en **Editar menú** y asigna precios finales en soles a los productos de las cuatro categorías. Se admite `0.00` para cortesías y hasta dos decimales. Las ediciones muestran los cambios pendientes y conservan el aviso antes de cerrar la página. Los productos existentes pendientes aparecen como **Sin precio**.
+3. Antes del siguiente turno, termina el servicio y libera todas las mesas. Actualiza las pestañas de los dispositivos que usarán la app. En **Editar menú**, pulsa **Activar cuentas de mesa**. El servidor exige mesas libres, ninguna comanda de mesa activa y precio en todos los productos disponibles. Los pedidos para llevar no impiden la activación. La activación es permanente en esta versión.
+4. Una vez activadas, las pestañas antiguas no pueden enviar nuevas comandas de mesa ni liberar mesas sin identificar la visita: deben actualizarse. Los intentos ya confirmados siguen pudiendo recuperarse. Las funciones antiguas de menú conservan los precios existentes, pero no permiten ofrecer productos sin precio.
+
+### Operar las cuentas
+
+- **Abrir la mesa.** La primera comanda crea una visita y una cuenta. Las comandas de cualquier mesero se suman a esa cuenta. Cada línea conserva el nombre y precio vigentes al enviarse; el importe del borrador es estimado.
+- **Consultar.** Al abrir una mesa, **Cuenta de la mesa** muestra todo el consumo de la visita, incluso comandas entregadas hace más de diez minutos. En una comanda cancelada solo se cobran las porciones entregadas. Una corrección de entrega anterior al pago puede volver a bloquear el cierre hasta terminar el servicio.
+- **Cobrar.** Cuando no haya comandas pendientes, el mesero pulsa **Marcar como pagada** y confirma mesa e importe. Para un total de cero aparece **Cerrar sin cobro**. Se guardan importe, fecha y usuario. La cuenta pagada no admite modificaciones ni reversión en esta versión.
+- **Limpiar.** Después del pago la mesa permanece **Pagada · por limpiar**. Solo después de limpiarla se pulsa **Liberar mesa**. No se puede liberar con cuentas abiertas o servicio pendiente.
+- **Consumo adicional.** Si piden algo más después del pago, **Nuevo pedido para esta mesa** abre otra cuenta en la misma visita. Se muestran por separado el saldo nuevo y las cuentas pagadas. Se debe cerrar el saldo adicional antes de liberar.
+- **Conexión.** Los dispositivos sincronizan periódicamente y mediante Realtime. Sin conexión se bloquean pago y liberación. Si se pierde la respuesta de un pago, revisa el estado que recupera la app: repetir el mismo pago no lo duplica. Si una mesa se liberó después de seleccionarla en un borrador pendiente, se conservan sus productos y se exige volver a elegir la mesa.
+
+El administrador consulta las cuentas desde **Mesas** y edita precios desde **Editar menú**. El registro de pagos y la liberación corresponden al mesero. No se registran métodos de pago, pagos parciales, propinas, recargos ni comprobantes fiscales. Los pedidos para llevar mantienen su flujo de preparación y retiro, sin cuentas de mesa.
+
+### Validar antes del primer turno
+
+1. En una base de prueba, usa dos meseros, cocina y administrador en sesiones distintas. Envía varias comandas a una mesa desde ambos meseros y comprueba el total. Entrega una, espera más de diez minutos y verifica que sigue en la cuenta.
+2. Cambia el precio de un producto y envía otra comanda: la anterior debe conservar el importe original. Cancela una comanda con una porción entregada y comprueba que solo esa porción permanezca en el total.
+3. Intenta pagar antes de completar el servicio. Después termina las entregas y paga: debe seguir ocupada. Prueba un doble toque, una respuesta de pago perdida y una corrección de entrega tras el pago. No deben duplicar el registro ni modificar la cuenta cerrada.
+4. Desde dos dispositivos, intenta enviar un pedido mientras el otro marca el pago. Si el pedido llegó primero, el pago debe exigir revisar la cuenta; si el pago llegó primero, el pedido debe abrir otra cuenta. Repite con cancelación y corrección de entrega simultáneas al pago.
+5. Envía consumo adicional, págalo, limpia y libera. Inicia otra visita en la misma mesa y comprueba que no incluya los consumos anteriores. Reintenta una liberación anterior y un envío que quedó pendiente antes de liberar: ninguno debe afectar a los clientes nuevos.
+6. En un celular, revisa detalle, subtotales, botones y ambos estados de la mesa. Desconecta la red, comprueba el bloqueo de pago y liberación y reconecta. Verifica también una cuenta completamente cancelada con cierre sin cobro, y que administrador y cocina no puedan registrar pagos.
+
+Pruebas locales: `npm test` aplica todas las migraciones a PostgreSQL embebido (PGlite), configura roles y RLS y comprueba cálculo, permisos, reintentos y los dos órdenes posibles de pedido/pago. `npm run test:ui` verifica el flujo móvil en un navegador con respuestas de Supabase simuladas y sin acceso a producción; usa Edge en Windows y Chromium de Playwright en otros sistemas. En estos últimos, instala primero el navegador con `npx playwright install chromium`. Ejecuta también `npm run build`. Las pruebas embebidas no usan conexiones simultáneas independientes: los bloqueos deben comprobarse con las dos sesiones del ensayo anterior en Supabase antes del piloto.
+
 ## Categorías del menú y vista de mesas
 
 Antes de publicar este frontend, aplica `supabase/migrations/20261113233000_categorias_menu.sql` en el SQL Editor del mismo proyecto de Supabase, después de las migraciones anteriores. Los productos existentes quedan en **Platos**. El cambio conserva la función anterior de guardado para las pestañas que todavía tengan la versión previa abierta.

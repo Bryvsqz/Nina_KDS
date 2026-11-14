@@ -114,6 +114,19 @@ button[aria-busy="true"]::before { content: ""; margin-right: 0.6em; }
 .table-occupied { background: #e0eefb; color: #184c73; }
 .table-ready { background: #ffe9bd; color: #674100; }
 .table-unknown { background: #f0f0ee; color: #555e58; }
+.table-paid { background: #f0e8fa; color: #57377c; }
+.dish-price { display: block; margin-top: 4px; color: var(--muted); font-size: var(--text-sm); font-weight: 500; }
+.money { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.bill-lines { list-style: none; padding: 0; margin: 0; }
+.bill-lines li { padding: 12px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.bill-line-main, .bill-total, .draft-total { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+.bill-line-main > span { min-width: 0; }
+.bill-total { padding: 16px 0; margin-bottom: 8px; font-size: var(--text-lg); }
+.draft-total { flex-wrap: wrap; padding: 16px 0; border-top: 1px solid var(--line); }
+.draft-total p { flex-basis: 100%; margin: 0; }
+.paid-bills { margin-top: 24px; }
+.paid-bills summary { min-height: 44px; padding-block: 12px; cursor: pointer; font-weight: 600; }
+.table-account h3 { margin: 16px 0 8px; font-size: var(--text-base); }
 .tables-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
 .tables-grid .table-marker { width: 100%; max-width: none; min-height: 80px; padding: 12px; }
 .table-controls, .table-row, .table-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

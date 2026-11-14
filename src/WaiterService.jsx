@@ -5,8 +5,9 @@ import useServiceOrders from './useServiceOrders.js';
 import PickupService from './PickupService.jsx';
 import useHashNavigation from './useHashNavigation.js';
 import LoadingStatus from './LoadingStatus.jsx';
+import TableAccount from './TableAccount.jsx';
 
-const labels = { free: 'Libre', occupied: 'Ocupada', ready: 'Por servir', unknown: 'Sin actualizar' };
+const labels = { free: 'Libre', occupied: 'Ocupada', ready: 'Por servir', paid: 'Pagada · por limpiar', unknown: 'Sin actualizar' };
 const isWaiterRoute = value => ['tables', 'draft', 'service', 'pickup'].includes(value)
   || /^table:[0-9a-f-]{36}$/i.test(value);
 
@@ -25,6 +26,7 @@ export default function WaiterService({ supabase, userId, readOnly = false,
   const activeOrders = orders?.filter(order => order.status !== 'Entregada');
   const recentCompleted = orders?.filter(order => order.status === 'Entregada');
   const canCorrectCompleted = (order, table) => Boolean(table?.occupied &&
+    (!order.bill_id || order.bill?.status === 'open') &&
     (!table.last_released_at || new Date(order.completed_at) > new Date(table.last_released_at)));
   const ordersForTable = new Map();
   const readyForTable = new Map();
@@ -40,6 +42,7 @@ export default function WaiterService({ supabase, userId, readOnly = false,
   function tableStatus(table) {
     if (!orders) return 'unknown';
     if (readyForTable.get(table.id) > 0) return 'ready';
+    if (table.paid && table.occupied) return 'paid';
     if (table.occupied || ordersForTable.has(table.id)) return 'occupied';
     return 'free';
   }
@@ -114,7 +117,8 @@ export default function WaiterService({ supabase, userId, readOnly = false,
   }
 
   async function release() {
-    if (await runAction(selected.id, 'release_table', { p_table_id: selected.id }, {
+    if (!window.confirm(`¿${selected.name} ya está limpia y lista para recibir otros clientes?`)) return;
+    if (await runAction(selected.id, 'release_table', { p_table_id: selected.id, p_visit_id: selected.visit_id ?? null }, {
       successMessage: `${selected.name} quedó libre.`,
     })) refreshTables();
   }
@@ -123,7 +127,8 @@ export default function WaiterService({ supabase, userId, readOnly = false,
   const visibleOrders = view === 'tables' && selected ? activeOrders && (ordersForTable.get(selected.id) ?? []) : activeOrders;
   const visibleCompleted = view === 'tables' && selected
     ? recentCompleted?.filter(order => order.table_id === selected.id) : recentCompleted;
-  const releaseBlocked = Boolean(selected && ordersForTable.has(selected.id));
+  const releaseBlocked = Boolean(selected && (ordersForTable.has(selected.id)
+    || (selected.billing_enabled && (selected.has_open_bill || !selected.visit_id))));
 
   return <>
     {!readOnly && <nav className="service-nav" aria-label="Vista de mesero">
@@ -168,7 +173,7 @@ export default function WaiterService({ supabase, userId, readOnly = false,
         <div className="table-actions">
           <button className="secondary" onClick={backToTables}>Volver a mesas</button>
           {!readOnly && <button disabled={tableConnection !== 'current'} onClick={() => {
-            setTableSelection({ id: selected.id });
+            setTableSelection({ id: selected.id, last_released_at: selected.last_released_at });
             navigate('draft');
           }}>Nuevo pedido para esta mesa</button>}
           {!readOnly && tableStatus(selected) !== 'free' && <button className="secondary"
@@ -176,8 +181,12 @@ export default function WaiterService({ supabase, userId, readOnly = false,
             aria-busy={isActionBusy(selected.id, 'release_table')}
             onClick={release}>{isActionBusy(selected.id, 'release_table') ? 'Liberando…' : 'Liberar mesa'}</button>}
         </div>
-        {!readOnly && releaseBlocked && <p className="help-text">Podrás liberar la mesa cuando no queden comandas pendientes de preparar o entregar.</p>}
+        {!readOnly && releaseBlocked && <p className="help-text">{selected.billing_enabled
+          ? 'Podrás liberar la mesa cuando termines el servicio y cierres todas sus cuentas.'
+          : 'Podrás liberar la mesa cuando no queden comandas pendientes de preparar o entregar.'}</p>}
       </div>}
+      {view === 'tables' && selected && <TableAccount key={selected.id} supabase={supabase}
+        tableId={selected.id} readOnly={readOnly} onChanged={refreshTables} />}
       {connection === 'stale' && <div className="notice warning" role="status">
         No se pudo actualizar el servicio. Los datos pueden estar desactualizados. Espera a que se recupere la conexión.
       </div>}
@@ -234,7 +243,8 @@ export default function WaiterService({ supabase, userId, readOnly = false,
                 aria-label={`${isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo' : 'Corregir'} una entrega de ${item.dish_name}, ${order.table_name}, comanda ${order.id.slice(0, 8)}`}
                 onClick={() => undoDelivery(order, item)}>{isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo…' : 'Corregir 1 entrega'}</button>}
             </li>)}</ul>
-            {!readOnly && !canCorrectCompleted(order, table) && <p className="help-text">La mesa ya fue liberada desde esta entrega; no se puede reabrir.</p>}
+            {!readOnly && !canCorrectCompleted(order, table) && <p className="help-text">{order.bill?.status === 'paid'
+              ? 'La cuenta ya fue pagada y no admite correcciones.' : 'La mesa ya fue liberada desde esta entrega; no se puede reabrir.'}</p>}
           </article>;
         })}</div>
       </details>}

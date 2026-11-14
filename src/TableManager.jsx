@@ -54,7 +54,7 @@ export default function TableManager({ supabase }) {
       </form>
       {tables.length === 0 && <p>No hay mesas activas.</p>}
       {tables.map(table => <div className="table-row" key={table.id}>
-        <span><strong>{table.name}</strong><br />{table.occupied ? 'Ocupada' : 'Libre'}
+        <span><strong>{table.name}</strong><br />{table.occupied ? table.paid ? 'Pagada · por limpiar' : 'Ocupada' : 'Libre'}
           {table.occupied && <><br /><small>Libera la mesa desde la cuenta de mesero para retirarla.</small></>}
         </span>
         <button className="secondary" disabled={!editable || table.occupied} aria-busy={busyAction === table.id} onClick={() => {
