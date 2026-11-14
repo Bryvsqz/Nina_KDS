@@ -1,18 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import useServiceOrders from './useServiceOrders.js';
+import dingUrl from './assets/kitchen-ding.mp3';
 
 function destination(order) {
   return order.order_type === 'pickup' ? `Para llevar · ${order.pickup_reference}` : order.table_name;
 }
-
-// Los parciales de un timbre metálico no siguen una escala armónica exacta.
-const BELL_PARTIALS = [
-  { frequency: 920, level: 0.43, duration: 1.1 },
-  { frequency: 1510, level: 0.29, duration: 0.8 },
-  { frequency: 2180, level: 0.2, duration: 0.55 },
-  { frequency: 3020, level: 0.13, duration: 0.34 },
-  { frequency: 4700, level: 0.1, duration: 0.12 },
-];
 
 export default function Kitchen({ supabase, canStart }) {
   const { orders, connection, busyOrder, actionMessage, runAction } = useServiceOrders(supabase, 'kitchen');
@@ -21,6 +13,8 @@ export default function Kitchen({ supabase, canStart }) {
   });
   const seenOrders = useRef(null);
   const audio = useRef(null);
+  const bell = useRef(null);
+  const bellLoading = useRef(null);
   const bellOutput = useRef(null);
   const queue = orders?.filter(order => order.status === 'Pendiente' || order.status === 'En preparación');
   const readyQueue = orders?.filter(order => order.status === 'Lista');
@@ -34,10 +28,33 @@ export default function Kitchen({ supabase, canStart }) {
     return audio.current;
   }
 
+  function loadBell(context) {
+    if (bell.current) return Promise.resolve(bell.current);
+    if (!bellLoading.current) {
+      bellLoading.current = fetch(dingUrl)
+        .then(response => {
+          if (!response.ok) throw new Error('No se pudo cargar el timbre');
+          return response.arrayBuffer();
+        })
+        .then(bytes => context.decodeAudioData(bytes))
+        .then(buffer => {
+          let peak = 0;
+          for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+            for (const sample of buffer.getChannelData(channel)) peak = Math.max(peak, Math.abs(sample));
+          }
+          bell.current = { buffer, gain: Math.min(4, 1.25 / Math.max(peak, 0.01)) };
+          return bell.current;
+        })
+        .catch(error => { bellLoading.current = null; throw error; });
+    }
+    return bellLoading.current;
+  }
+
   function playNotice() {
     const context = audioContext();
     if (!context) return;
-    context.resume().then(() => {
+    Promise.all([context.resume(), loadBell(context)]).then(([, clip]) => {
+      if (context.state !== 'running') return;
       if (!bellOutput.current) {
         const limiter = context.createDynamicsCompressor();
         limiter.threshold.value = -3;
@@ -48,24 +65,13 @@ export default function Kitchen({ supabase, canStart }) {
         limiter.connect(context.destination);
         bellOutput.current = limiter;
       }
-
-      const start = context.currentTime + 0.01;
-      for (const [delay, strength] of [[0, 1], [0.28, 0.85]]) {
-        for (const { frequency, level, duration } of BELL_PARTIALS) {
-          const oscillator = context.createOscillator();
-          const envelope = context.createGain();
-          const at = start + delay;
-          oscillator.type = 'sine';
-          oscillator.frequency.value = frequency;
-          envelope.gain.setValueAtTime(0.0001, at);
-          envelope.gain.exponentialRampToValueAtTime(level * strength, at + 0.003);
-          envelope.gain.exponentialRampToValueAtTime(0.0001, at + duration);
-          oscillator.connect(envelope).connect(bellOutput.current);
-          oscillator.start(at);
-          oscillator.stop(at + duration);
-          oscillator.onended = () => { oscillator.disconnect(); envelope.disconnect(); };
-        }
-      }
+      const source = context.createBufferSource();
+      const volume = context.createGain();
+      source.buffer = clip.buffer;
+      volume.gain.value = clip.gain;
+      source.connect(volume).connect(bellOutput.current);
+      source.onended = () => { source.disconnect(); volume.disconnect(); };
+      source.start();
     }).catch(() => {});
   }
 
@@ -78,6 +84,8 @@ export default function Kitchen({ supabase, canStart }) {
 
   useEffect(() => {
     if (!canStart || !soundEnabled) return;
+    const context = audioContext();
+    if (context) loadBell(context).catch(() => {});
     const unlock = () => audioContext()?.resume().catch(() => {});
     window.addEventListener('pointerdown', unlock);
     window.addEventListener('keydown', unlock);
