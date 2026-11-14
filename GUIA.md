@@ -6,7 +6,7 @@ Antes de publicar este frontend, aplica `supabase/migrations/20261113233000_cate
 
 1. Como administrador, entra en **Editar menú** y agrega un producto en cada categoría: **Platos**, **Bebidas**, **Agregados** y **Especiales**. Cambia la categoría de uno ya registrado, guarda y recarga para comprobar que se conservó.
 2. Como mesero, abre **Nueva comanda** y **Nuevo pedido para llevar**. Cambia entre las cuatro categorías y comprueba que cada producto aparece donde corresponde y se puede agregar al pedido.
-3. En un celular, comprueba que **Mesas** muestra dos columnas y que cada botón se puede tocar con facilidad. En PC, comprueba que se distribuyen en varias columnas. En cocina, activa el aviso sonoro y envía una comanda nueva para comprobar el volumen en el dispositivo que se usará durante el servicio.
+3. En un celular, comprueba que **Mesas** muestra dos columnas y que cada botón se puede tocar con facilidad. En PC, comprueba que se distribuyen en varias columnas. En cocina, activa el aviso sonoro y pulsa **Probar timbre** para ajustar el volumen del dispositivo; luego envía una comanda nueva y comprueba que suena el mismo timbre.
 
 ## Correcciones de usabilidad y porciones
 

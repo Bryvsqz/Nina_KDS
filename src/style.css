@@ -54,6 +54,7 @@ button:disabled { background: #e4eae5; color: #586a60; cursor: not-allowed; }
 .help-text { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
 
 .service-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 24px; }
+.sound-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .queue { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); gap: 16px; }
 .queue .card { margin: 0; }
 .order { min-width: 0; overflow-wrap: anywhere; }
