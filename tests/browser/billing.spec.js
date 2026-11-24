@@ -176,6 +176,8 @@ async function mockBackend(page, {
 }
 
 async function openAccount(page) {
+  const options = page.getByRole('button', { name: 'Opciones de despacho', expanded: false });
+  if (await options.isVisible()) await options.click();
   await page.getByRole('button', { name: 'Cuenta de Mesa 1', exact: true }).click();
   return page.getByRole('dialog', { name: 'Cuenta de la mesa' });
 }
@@ -263,9 +265,12 @@ test('despacho filtra por mesa y permite entregar y corregir una comanda complet
   await expect(first.getByRole('button', { name: /Entregar comanda/ })).toBeVisible();
   expect(state.transitions[1]).toEqual({ p_order_id: firstOrderId, p_action: 'undo_delivery', p_expected_version: 1 });
   const destination = page.getByRole('combobox', { name: 'Destino', exact: true });
+  await page.getByRole('button', { name: 'Opciones de despacho' }).click();
   await destination.selectOption('all');
   await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toBeVisible();
   await page.goBack();
+  await expect(page.getByText(/Mostrando comandas de/)).toBeVisible();
+  await page.getByRole('button', { name: 'Opciones de despacho' }).click();
   await expect(destination).toHaveValue(tableId);
   await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toHaveCount(0);
 });
@@ -280,7 +285,11 @@ test('tablet: cocina prepara la comanda completa y mantiene visibles indicacione
   const first = page.getByRole('article', { name: /Comanda 88888888/ });
   const second = page.getByRole('article', { name: /Comanda 99999999/ });
   await expect(first.getByText('Sin cebolla y con ensalada aparte')).toBeVisible();
-  expect((await first.boundingBox()).y).toBe((await second.boundingBox()).y);
+  const firstCard = await first.boundingBox();
+  const secondCard = await second.boundingBox();
+  expect(firstCard.x).toBe(secondCard.x);
+  expect(firstCard.y + firstCard.height).toBeLessThan(secondCard.y);
+  expect(await page.locator('#root').evaluate(root => root.getBoundingClientRect().width)).toBe(448);
   await expect(page.getByText(/Comanda cancelada/)).toBeVisible();
   await first.getByRole('button', { name: 'Iniciar preparación' }).click();
   await first.getByRole('button', { name: 'Marcar comanda lista' }).click();
@@ -317,12 +326,14 @@ test('el mesero retoma un envío para llevar tras recargar, con destino e intent
 test('una visita liberada conserva los platos del borrador y exige volver a elegir mesa', async ({ page }) => {
   await mockBackend(page, { submission: 'stale' });
   await page.getByRole('button', { name: 'Despacho de Mesa 1' }).click();
+  await page.getByRole('button', { name: 'Opciones de despacho' }).click();
   await page.getByRole('button', { name: 'Nuevo pedido para esta mesa' }).click();
   await page.getByRole('button', { name: 'Agregar Hamburguesa', exact: true }).click();
   await page.getByRole('button', { name: 'Enviar comanda', exact: true }).click();
   await expect(page.getByText(/Vuelve a seleccionar la mesa/).first()).toBeVisible();
-  await expect(page.getByLabel('Mesa activa')).toHaveValue('');
-  await expect(page.getByLabel('Mesa activa')).toBeFocused();
+  const tableSelector = page.getByRole('group', { name: 'Mesa activa' });
+  await expect(tableSelector.getByRole('button', { pressed: true })).toHaveCount(0);
+  await expect(tableSelector).toBeFocused();
   await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
 });
 
@@ -333,6 +344,7 @@ test('un nuevo consumo abre otra visita después del cobro', async ({ page }) =>
   await expect(dialog.getByText('Pago registrado. Mesa liberada.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Cerrar cuenta' }).click();
   await page.getByRole('button', { name: 'Despacho de Mesa 1' }).click();
+  await page.getByRole('button', { name: 'Opciones de despacho' }).click();
   await page.getByRole('button', { name: 'Nuevo pedido para esta mesa' }).click();
   await page.getByRole('button', { name: 'Agregar Hamburguesa', exact: true }).click();
   await expect(page.locator('.draft-total')).toContainText('10.50');
@@ -364,6 +376,7 @@ test('el administrador consulta cuentas y puede crear pedidos para llevar', asyn
 test('menú: sin precio, validación local, guardado en cero y activación', async ({ page }) => {
   const state = await mockBackend(page, { role: 'admin', enabled: false, price: null });
   await page.getByRole('button', { name: 'Editar menú', exact: true }).click();
+  await page.getByRole('button', { name: 'Editar Hamburguesa', exact: true }).click();
   const price = page.getByRole('textbox', { name: 'Precio de Hamburguesa', exact: true });
   await expect(price).toHaveAttribute('placeholder', 'Sin precio');
   await expect(page.getByRole('button', { name: 'Activar cuentas de mesa' })).toBeDisabled();

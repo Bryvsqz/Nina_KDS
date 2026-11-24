@@ -88,28 +88,27 @@ export default function TableManager({ supabase }) {
   }
 
   return <>
-    <div className="heading">
+    <div className="sr-only">
       <h1>Administrar mesas</h1>
     </div>
     {connection === 'loading' && <LoadingStatus>Cargando mesas…</LoadingStatus>}
     {connection === 'stale' && <p className="notice warning" role="status">No se pudo actualizar la lista de mesas. Revisa la conexión.</p>}
     {notice && <p className={notice.warning ? 'notice warning' : 'notice success'} role={notice.warning ? 'alert' : 'status'}>{notice.text}</p>}
     {tables && <>
-      <section className="card">
-        <h2>Nueva mesa</h2>
-        <TableDetailsForm editable={editable} saving={busyAction === 'save_table_details:new'} onSave={saveTable} />
-      </section>
-      <section className="card admin-table-list">
-        <h2>Mesas activas</h2>
+      <section className="admin-table-list">
+        <div className="card admin-capacity"><h2>Capacidad Total de Salón</h2>
+          <span>{tables.length} Mesas / {tables.reduce((sum, table) => sum + (table.capacity ?? 0), 0)} Pax</span>
+          <progress max={Math.max(1, tables.length)} value={tables.filter(table => table.occupied).length} aria-label="Mesas ocupadas" />
+        </div>
         {tables.length === 0 && <p>No hay mesas activas.</p>}
         {tables.map(table => {
           const status = table.service_status ?? (table.occupied ? 'pending' : 'free');
-          const details = [table.zone, table.capacity && `${table.capacity} ${table.capacity === 1 ? 'persona' : 'personas'}`].filter(Boolean);
+          const details = [table.zone, table.capacity && `Capacidad: ${table.capacity} ${table.capacity === 1 ? 'persona' : 'personas'}`].filter(Boolean);
           const retiring = busyAction === `retire_table:${table.id}`;
-          return <div className="admin-table-entry" key={table.id}>
+          return <div className="card admin-table-entry" key={table.id}>
             <div className="table-row">
               <div>
-                <strong>{table.name}</strong>
+                <strong className="money">{table.name}</strong>
                 {details.length > 0 && <div className="muted">{details.join(' · ')}</div>}
               </div>
               <div className="table-actions">
@@ -124,6 +123,10 @@ export default function TableManager({ supabase }) {
               saving={busyAction === `save_table_details:${table.id}`} onSave={saveTable} onCancel={() => setEditing(null)} />}
           </div>;
         })}
+      </section>
+      <section className="card admin-create-table">
+        <h2>Nueva mesa</h2>
+        <TableDetailsForm editable={editable} saving={busyAction === 'save_table_details:new'} onSave={saveTable} />
       </section>
     </>}
   </>;

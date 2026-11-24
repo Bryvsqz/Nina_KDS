@@ -3,6 +3,8 @@ import { sortTables } from './useTables.js';
 import { MENU_CATEGORIES } from './menuCategories.js';
 import LoadingStatus from './LoadingStatus.jsx';
 import { estimateTotal, formatMoney } from './money.js';
+import Icon from './Icon.jsx';
+import DishThumbnail from './DishThumbnail.jsx';
 
 function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -350,7 +352,7 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
   const productCount = draftLines.reduce((total, line) => total + line.quantity, 0);
 
   return <>
-    <div className="heading">
+    <div className="sr-only">
       <h1>{pickupOnly ? 'Nuevo pedido para llevar' : 'Nueva comanda'}</h1>
     </div>
     {!pending && (table || reference || lines.length > 0) && <div className="draft-save-state" role="status">
@@ -360,14 +362,15 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
 
     <div className="draft-layout">
       <fieldset className="draft-fields draft-catalog" disabled={Boolean(pending)}>
-        <section className="card draft-destination">
-          <h2>Destino</h2>
+        <section className="draft-destination">
+          <div className="draft-destination-head"><h2>Destino:</h2>
           {!pickupOnly && <div className="destination-tabs" role="group" aria-label="Destino de la comanda">
             <button type="button" className={pickup ? 'secondary' : undefined} aria-pressed={!pickup}
               onClick={() => changeDestination('table')}>Mesa</button>
             <button type="button" className={pickup ? undefined : 'secondary'} aria-pressed={pickup}
-              onClick={() => changeDestination('pickup')}>Para llevar</button>
+              aria-label="Para llevar" onClick={() => changeDestination('pickup')}>Llevar</button>
           </div>}
+          <span><Icon name="clock" regular /> Directo a KDS</span></div>
           {pickup ? <>
             <label>Nombre o alias para el retiro
               <input ref={destinationRef} value={draftReference} maxLength={60} aria-invalid={Boolean(formErrors.destination)}
@@ -375,26 +378,24 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
                 onChange={event => { setReference(event.target.value); setFormErrors(current => ({ ...current, destination: null })); }} />
             </label>
           </> : <>
-            <label htmlFor="table">Mesa activa</label>
-            <select id="table" ref={destinationRef} value={draftTable} aria-invalid={Boolean(formErrors.destination)}
-              aria-describedby={formErrors.destination ? 'destination-error' : undefined}
-              onChange={event => {
-                setTable(event.target.value);
-                setTableEpoch(tables.find(entry => entry.id === event.target.value)?.last_released_at ?? null);
-                setFormErrors(current => ({ ...current, destination: null }));
-              }}>
-              <option value="">Seleccionar mesa</option>
-              {draftTable && !tables.some(entry => entry.id === draftTable) && <option value={draftTable} disabled>{draftTableName || 'Mesa no disponible'}</option>}
-              {tables.map(entry => <option key={entry.id} value={entry.id}>{entry.name}</option>)}
-            </select>
+            <div className="draft-table-row" ref={destinationRef} tabIndex={-1} role="group" aria-label="Mesa activa"
+              aria-describedby={formErrors.destination ? 'destination-error' : undefined}>
+              <span>Mesa:</span>
+              {tables.map(entry => <button type="button" key={entry.id} className={draftTable === entry.id ? undefined : 'secondary'}
+                aria-pressed={draftTable === entry.id} onClick={() => {
+                  setTable(entry.id);
+                  setTableEpoch(entry.last_released_at ?? null);
+                  setFormErrors(current => ({ ...current, destination: null }));
+                }}>{entry.name}</button>)}
+            </div>
           </>}
           {formErrors.destination && <p id="destination-error" className="field-error" role="alert">{formErrors.destination}</p>}
           {!pickup && !pending && billingEnabled === false && !formErrors.destination && <p className="help-text">
             Administración debe activar las cuentas de mesa para recibir pedidos en salón.
           </p>}
         </section>
-        <section className="card" ref={dishesRef} tabIndex={-1}>
-          <h2>Menú</h2>
+        <section className="draft-products" ref={dishesRef} tabIndex={-1}>
+          <h2 className="sr-only">Menú</h2>
           {catalogState === 'loading' && <LoadingStatus>Cargando catálogo…</LoadingStatus>}
           {catalogState === 'error' && <p className="notice warning" role="status">No se pudo actualizar el catálogo. Comprueba tu conexión.</p>}
           {formErrors.dishes && <p className="field-error" role="alert">{formErrors.dishes}</p>}
@@ -403,13 +404,14 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
               className={selectedCategory === value ? undefined : 'secondary'}
               aria-pressed={selectedCategory === value} onClick={() => setSelectedCategory(value)}>{value}</button>)}
           </div>
+          <div className="product-list">
           {catalogState === 'ready' && !visibleDishes.length && <p>No hay productos disponibles.</p>}
           {visibleDishes.map(dish => {
             const dishLines = draftLines.filter(line => line.dishId === dish.id);
             const removableLine = dishLines.find(line => !line.note.trim());
             const quantity = dishLines.reduce((total, line) => total + line.quantity, 0);
             return <div className="dish" key={dish.id}>
-              <div><strong>{dish.name}</strong><span className="dish-price">{formatMoney(dish.price)}</span></div>
+              <div className="dish-info"><DishThumbnail name={dish.name} /><div><span className="dish-category">{dish.category}</span><strong>{dish.name}</strong><span className="dish-price">{formatMoney(dish.price)}</span></div></div>
               <div className="counter">
                 <button type="button" className="secondary" disabled={!removableLine}
                   aria-label={`Quitar ${dish.name}`} onClick={() => changeQuantity(removableLine.id, -1)}>−</button>
@@ -418,16 +420,13 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
               </div>
             </div>;
           })}
+          </div>
         </section>
       </fieldset>
 
       <section className="card draft-summary">
-        <div className="draft-summary-head">
-          <h2>Resumen de la comanda</h2>
-          <span className="muted" aria-live="polite">{productCount} {productCount === 1 ? 'producto' : 'productos'}</span>
-        </div>
-        <p><strong>{pickup ? draftReference || 'Referencia pendiente' : draftTableName || 'Mesa pendiente'}</strong></p>
-        {draftLines.length === 0 && <p>Agrega productos para ver el resumen.</p>}
+        {draftLines.length > 0 && <details className="draft-notes">
+        <summary>Detalle e indicaciones</summary>
         <fieldset className="draft-fields" disabled={Boolean(pending)}>
           {draftLines.map((line, index) => {
             const dish = dishes.find(entry => entry.id === line.dishId);
@@ -453,17 +452,18 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
             </div>;
           })}
         </fieldset>
-        {draftLines.length > 0 && <div className="draft-total">
-          <strong>Total estimado</strong><strong>{estimatedTotal === null ? 'Precio pendiente' : formatMoney(estimatedTotal)}</strong>
-          <p className="help-text">Se registra el precio vigente al enviar la comanda.</p>
-        </div>}
+        </details>}
+        <div className="draft-total">
+          <span><strong className="draft-target">{pickup ? 'LLEVAR' : draftTableName || 'MESA'}</strong> <span aria-live="polite">{productCount} {productCount === 1 ? 'plato seleccionado' : 'platos seleccionados'}</span></span>
+          <strong><small>Total</small>{estimatedTotal === null ? 'Precio pendiente' : formatMoney(estimatedTotal)}</strong>
+        </div>
         {pending && !busy && !message && <div className="notice warning" role="status">{canRetry
           ? 'Aún no se encuentra este envío. Puedes reintentar con los mismos datos.'
           : 'Envío por verificar. Se conservan los datos para comprobar el resultado al recuperar la conexión.'}</div>}
         {message && <div className={message.warning ? 'notice warning' : 'notice success'} role={message.warning ? 'alert' : 'status'}>{message.text}</div>}
-        <button className="draft-submit" onClick={submit}
-          disabled={busy || (pending ? !canRetry : catalogState === 'error')} aria-busy={busy}>
-          {busy ? 'Enviando…' : pending ? 'Reintentar envío' : pickup ? 'Enviar pedido' : 'Enviar comanda'}
+        <button className="draft-submit" onClick={submit} aria-label={busy ? 'Enviando…' : pending ? 'Reintentar envío' : pickup ? 'Enviar pedido' : 'Enviar comanda'}
+          disabled={busy || (pending ? !canRetry : catalogState === 'error' || draftLines.length === 0)} aria-busy={busy}>
+          <Icon name="paper-plane" /> {busy ? 'Enviando…' : pending ? 'Reintentar envío' : 'Enviar a Cocina'}
         </button>
       </section>
     </div>

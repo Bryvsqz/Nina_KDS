@@ -2,12 +2,12 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import LoadingStatus from './LoadingStatus.jsx';
 import useTableAccount from './useTableAccount.js';
 import { formatMoney } from './money.js';
+import Icon from './Icon.jsx';
 
 function BillLines({ bill }) {
   return <ul className="bill-lines">{bill.items.map(item => <li key={item.id}>
-    <div className="bill-line-main"><span><strong>{item.quantity} × {item.dish_name}</strong>
-      <span className="dish-price">{formatMoney(item.unit_price)} por unidad</span></span>
-      <strong className="money">{formatMoney(item.subtotal)}</strong></div>
+    <div className="bill-line-main"><span><strong className="order-quantity">{item.quantity}x</strong> {item.dish_name}</span>
+      <span className="bill-line-prices"><small>({formatMoney(item.unit_price)})</small> <strong className="money">{formatMoney(item.subtotal)}</strong></span></div>
     {item.note && <span className="item-note">{item.note}</span>}
     {item.cancelled && <span className="help-text">Comanda cancelada · {item.quantity} de {item.ordered_quantity} porciones cobrables, según las entregas registradas.</span>}
   </li>)}</ul>;
@@ -108,9 +108,10 @@ export default function TableAccount({ supabase, table, opener, readOnly, onChan
     onClick={event => { if (event.target === event.currentTarget) dismiss(); }}>
     <section className="table-account">
       <div className="dialog-head">
-        <div><h2 id={headingId}>Cuenta de la mesa</h2><p>{table.name}</p></div>
+        <span className="account-destination">{table.name}</span>
+        <div><h2 id={headingId} aria-label="Cuenta de la mesa">Cuenta de {table.name}</h2><p>Detalle de comandas acumuladas</p></div>
         <button type="button" className="secondary dialog-close" ref={closeButton} aria-label="Cerrar cuenta"
-          disabled={busy} onClick={dismiss}>×</button>
+          disabled={busy} onClick={dismiss}><Icon name="xmark" /></button>
       </div>
       {!account && connection === 'loading' && <LoadingStatus>Cargando cuenta…</LoadingStatus>}
       {connection === 'stale' && <p className="notice warning" role="status">
@@ -121,14 +122,16 @@ export default function TableAccount({ supabase, table, opener, readOnly, onChan
       {account && !account.enabled && <p>El administrador puede activar las cuentas desde Editar menú.</p>}
       {account?.enabled && <>
         {openBill ? <>
-          <h3>{paidBills.length ? 'Cuenta adicional pendiente' : 'Consumo pendiente'}</h3>
+          <h3 className="sr-only">{paidBills.length ? 'Cuenta adicional pendiente' : 'Consumo pendiente'}</h3>
           <BillLines bill={openBill} />
-          <div className="bill-total"><strong>Total pendiente</strong><strong className="money">{formatMoney(account.total_due)}</strong></div>
+          <footer className="bill-footer">
+          <div className="bill-total"><strong>Total a pagar</strong><strong className="money">{formatMoney(account.total_due)}</strong></div>
           {openBill.has_pending && <p className="help-text">Termina de preparar y entregar las comandas antes de cobrar.</p>}
+          <div className="bill-actions"><button type="button" className="secondary" disabled={busy} onClick={dismiss}>Cerrar</button>
           {!readOnly && <button className="pay-action" disabled={busy || Boolean(unconfirmed) || connection !== 'current' || openBill.has_pending || !account.visit_id}
             aria-busy={busy} onClick={() => pay(openBill)}>
-            {busy ? 'Registrando…' : Number(openBill.total) === 0 ? 'Cerrar sin cobro' : 'Cobrar y liberar'}
-          </button>}
+            <Icon name="check" /> {busy ? 'Registrando…' : Number(openBill.total) === 0 ? 'Cerrar sin cobro' : 'Cobrar y liberar'}
+          </button>}</div></footer>
         </> : !notice && !unconfirmed && <p>{paidBills.length ? 'Todas las cuentas están saldadas.' : 'Todavía no hay consumo en esta mesa.'}</p>}
         {paidBills.length > 0 && <div className="paid-bills">
           <h3>Cuentas pagadas · {formatMoney(account.total_paid)}</h3>

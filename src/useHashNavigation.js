@@ -18,6 +18,7 @@ export default function useHashNavigation(namespace, fallback, isValid, enabled 
         window.history.replaceState(null, '', `#${namespace}/${next}`);
       }
       setRoute(next);
+      document.querySelector('main')?.scrollTo(0, 0);
     }
     sync();
     window.addEventListener('popstate', sync);
@@ -32,7 +33,7 @@ export default function useHashNavigation(namespace, fallback, isValid, enabled 
     if (!enabled || !isValid(next) || next === route) return;
     window.history.pushState(null, '', `#${namespace}/${next}`);
     setRoute(next);
-    window.scrollTo(0, 0);
+    document.querySelector('main')?.scrollTo(0, 0);
   }, [enabled, isValid, namespace, route]);
 
   return [route, navigate];

@@ -19,28 +19,29 @@ export function useOrderClock() {
   return now;
 }
 
-export default function OrderCard({ order, now = Date.now(), children }) {
+export default function OrderCard({ order, now = Date.now(), kitchen = false, children }) {
   const created = new Date(order.createdAt);
   const finished = order.completedAt ?? order.cancelledAt;
   const duration = Math.max(0, Math.floor(((finished ? Date.parse(finished) : now) - created.getTime()) / 60000));
   const pickup = order.type === 'pickup';
 
-  return <article className="card order" aria-label={`Comanda ${order.id.slice(0, 8)} · ${orderDestination(order)}`}>
+  const statusLabel = !kitchen && order.status === 'Lista' ? 'Listo para servir'
+    : !kitchen && order.status === 'Pendiente' ? 'Pendiente cocina' : order.status;
+
+  return <article className={`card order ${kitchen ? 'kitchen-ticket' : 'dispatch-ticket'} order-${badgeClasses[order.status]}`} aria-label={`Comanda ${order.id.slice(0, 8)} · ${orderDestination(order)}`}>
     <div className="order-head">
-      <div>
-        <p className="order-meta"><span>{pickup ? 'Para llevar' : 'Salón'}</span><span>#{order.id.slice(0, 8)}</span></p>
-        <h3>{orderDestination(order)}</h3>
+      <div className="ticket-identity">
+        <span className="ticket-destination">{pickup ? 'Llevar' : order.tableName}</span>
+        <div><h3 className="order-meta">#{order.id.slice(0, 8)}</h3>
+          <p className="order-time">{pickup && <>{order.pickupReference} • </>}<time dateTime={order.createdAt} title={clock.format(created)}>{duration}m{kitchen && !finished ? ' en espera' : ''}</time></p>
+        </div>
       </div>
-      <span className={`badge ${badgeClasses[order.status] ?? ''}`}>{order.status}</span>
+      <span className={`badge ${badgeClasses[order.status] ?? ''}`}>{statusLabel}</span>
     </div>
-    <p className="order-time"><time dateTime={order.createdAt}>{clock.format(created)}</time> · {duration} min</p>
     <ul className="order-items">
       {order.items.map(item => <li key={item.id}>
-        <span className="order-quantity">{item.quantity} ×</span>
-        <div className="order-item-detail">
-          <strong>{item.name}</strong>
+          <span className="order-item-detail"><strong className="order-quantity">{item.quantity}x</strong> {item.name}</span>
           {item.note && <span className="item-note">{item.note}</span>}
-        </div>
       </li>)}
     </ul>
     {children && <div className="order-actions">{children}</div>}

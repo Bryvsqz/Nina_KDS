@@ -4,6 +4,7 @@ import LoadingStatus from './LoadingStatus.jsx';
 import dingUrl from './assets/kitchen-ding.mp3';
 import OrderCard, { orderDestination, useOrderClock } from './OrderCard.jsx';
 import { ordersForKitchen } from './orderViews.js';
+import Icon from './Icon.jsx';
 
 const actions = {
   start: { label: 'Iniciar preparación', busy: 'Iniciando…', message: 'Preparación iniciada.' },
@@ -115,25 +116,33 @@ export default function Kitchen({ orderGateway, canStart }) {
     const control = actions[action];
     const busy = isActionBusy(order.id, action);
 
-    return <OrderCard key={order.id} order={order} now={now}>
-      {control && <button className={action === 'reopen' ? 'secondary' : action === 'ready' ? 'confirm-button' : undefined}
+    return <OrderCard key={order.id} order={order} now={now} kitchen>
+      {control && <button className={action === 'reopen' ? 'secondary' : action === 'ready' ? 'confirm-button' : 'prepare-button'}
+        aria-label={control.label}
         disabled={disabled} aria-busy={busy}
         onClick={() => transition(order, action, { successMessage: control.message })}>
-        {busy ? control.busy : control.label}
+        <Icon name={action === 'start' ? 'fire' : action === 'ready' ? 'check' : 'rotate-left'} /> {busy ? control.busy : action === 'start' ? 'Preparar' : action === 'ready' ? 'Listo (Enviar a Pase)' : control.label}
       </button>}
     </OrderCard>;
   }
 
   return <>
-    <div className="heading heading-with-actions">
-      <h1>Cola de cocina</h1>
+    <div className="heading kitchen-heading">
+      <div className="kitchen-summary">
+        <div><span>En marcha</span><strong>{queue?.length ?? 0}</strong></div>
+        <div><span>Promedio</span><strong>{queue?.length ? `${Math.max(0, Math.round(queue.reduce((sum, order) => sum + now - Date.parse(order.createdAt), 0) / queue.length / 60000))}m` : '—'}</strong></div>
+        <div><span>Cocina</span><strong className="kitchen-online">{connection === 'current' ? '● Online' : connection === 'loading' ? 'Conectando' : 'Sin conexión'}</strong></div>
+      </div>
+      <div className="kitchen-bar"><h1 aria-label="Cola de cocina"><Icon name="fire" /> Cola de cocina en tiempo real</h1>
       {canStart && <div className="sound-controls">
-        <button className="secondary" aria-pressed={soundEnabled} onClick={toggleSound}>
-          Timbre {soundEnabled ? 'activado' : 'silenciado'}
+        <button className="secondary" aria-pressed={soundEnabled} aria-label={soundEnabled ? 'Silenciar timbre' : 'Activar timbre'} onClick={toggleSound}>
+          <Icon name={soundEnabled ? 'bell' : 'bell-slash'} />
         </button>
-        {soundEnabled && <button className="secondary" onClick={playNotice}>Probar timbre</button>}
+        {soundEnabled && <button className="secondary" aria-label="Probar timbre" onClick={playNotice}><Icon name="volume-high" /></button>}
       </div>}
+      </div>
     </div>
+    <div className="kitchen-body">
     {connection === 'stale' && <p className="notice warning" role="status">
       La cola puede estar desactualizada. Las acciones se habilitarán al recuperar la conexión.
     </p>}
@@ -151,5 +160,6 @@ export default function Kitchen({ orderGateway, canStart }) {
       <h2 id="ready-orders-heading">Listas para despacho <span className="count-pill">{ready.length}</span></h2>
       <div className="queue kitchen-queue">{ready.map(renderOrder)}</div>
     </section>}
+    </div>
   </>;
 }

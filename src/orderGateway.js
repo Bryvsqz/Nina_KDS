@@ -6,8 +6,9 @@ export function createOrderGateway(supabase) {
     async list(view) {
       const since = new Date(Date.now() - recentWindowMs).toISOString();
       const active = `status.in.(${activeStatuses.join(',')})`;
+      const lineFields = view === 'waiter' ? 'id,dish_name,quantity,note,unit_price' : 'id,dish_name,quantity,note';
       const query = supabase.from('orders')
-        .select('id,created_at,completed_at,cancelled_at,status,version,table_id,table_name,submitted_by,order_type,pickup_reference,bill_id,bill:table_bills(status),order_items(id,dish_name,quantity,note)'
+        .select(`id,created_at,completed_at,cancelled_at,status,version,table_id,table_name,submitted_by,order_type,pickup_reference,bill_id,bill:table_bills(status),order_items(${lineFields})`
           + (view === 'waiter' ? ',open_bill:table_bills()' : ''))
         .order('created_at').order('id');
 
@@ -38,7 +39,7 @@ export function createOrderGateway(supabase) {
         billId: row.bill_id,
         billStatus: row.bill?.status,
         items: row.order_items.map(item => ({
-          id: item.id, name: item.dish_name, quantity: item.quantity, note: item.note,
+          id: item.id, name: item.dish_name, quantity: item.quantity, note: item.note, price: item.unit_price,
         })),
       }));
     },

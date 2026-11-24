@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MENU_CATEGORIES } from './menuCategories.js';
 import LoadingStatus from './LoadingStatus.jsx';
-import { priceToCents } from './money.js';
+import { formatMoney, priceToCents } from './money.js';
+import DishThumbnail from './DishThumbnail.jsx';
+import Icon from './Icon.jsx';
 
 const priceChanged = (draft, saved) => priceToCents(draft) !== priceToCents(saved)
   || (priceToCents(draft) === null && String(draft).trim() !== String(saved ?? '').trim());
@@ -12,6 +14,7 @@ function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
   const [category, setCategory] = useState(dish.category);
   const [price, setPrice] = useState(dish.price ?? '');
   const [notice, setNotice] = useState(null);
+  const [editing, setEditing] = useState(false);
   const previous = useRef(dish);
   const dirty = name.trim() !== dish.name || available !== dish.available || category !== dish.category
     || priceChanged(price, dish.price);
@@ -24,7 +27,17 @@ function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
   }, [dish.name, dish.available, dish.category, dish.price]);
   useEffect(() => { onDirtyChange(dish.id, dirty); }, [dish.id, dirty, onDirtyChange]);
 
-  return <form className="table-row menu-row" onSubmit={async event => {
+  return <article className="admin-dish">
+    <div className="admin-dish-head">
+      <button type="button" className="dish-info admin-dish-toggle" aria-label={`Editar ${dish.name}`} aria-expanded={editing} onClick={() => setEditing(value => !value)}>
+        <DishThumbnail name={dish.name} /><span><strong>{dish.name}</strong><span className="dish-price">{dish.category} · {formatMoney(dish.price)}</span></span><Icon name="pen" />
+      </button>
+      <input type="checkbox" role="switch" className="stock-switch" checked={available} aria-label={`Disponibilidad de ${dish.name}`} onChange={event => {
+        setAvailable(event.target.checked);
+        setEditing(true);
+      }} />
+    </div>
+    <form hidden={!editing} className="table-row menu-row" onSubmit={async event => {
     event.preventDefault();
     setNotice(null);
     const result = await save(dish.id, name, available, category, price);
@@ -65,7 +78,7 @@ function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
       {busyItem === dish.id ? 'Guardando…' : 'Guardar'}
     </button>
     {notice && <p className={notice.ok ? 'row-feedback success' : 'row-feedback field-error'} role={notice.ok ? 'status' : 'alert'}>{notice.message}</p>}
-  </form>;
+  </form></article>;
 }
 
 export default function MenuManager({ supabase, active = true, onUnsavedChange }) {
@@ -148,7 +161,7 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   }
 
   return <>
-    <div className="heading">
+    <div className="sr-only">
       <h1>Editar menú</h1>
     </div>
     {hasUnsavedChanges && <p className="draft-save-state" role="status">Tienes cambios del menú sin guardar.</p>}
