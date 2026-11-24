@@ -66,12 +66,42 @@ async function setupDatabase(t) {
     const bill = (await account()).bills.find(b => b.status === 'open');
     return rpc('mark_bill_paid', [bill.id, bill.version]);
   }
-  async function migrateOrders() {
+  async function migrateOrders(name = wholeOrderMigration) {
     await db.exec('reset role');
-    await db.exec(await readFile(new URL(wholeOrderMigration, migrationDir), 'utf8'));
+    await db.exec(await readFile(new URL(name, migrationDir), 'utf8'));
   }
   return { db, actors, as, rpc, rejects, owner, table, dish, account, save, submit, complete, payCurrent, migrateOrders };
 }
+
+test('Nina activa las cuentas y administración comparte el servicio completo', async t => {
+  const { actors, rpc, rejects, owner, table, account, save, submit, migrateOrders } = await setupDatabase(t);
+  await migrateOrders();
+  assert.equal((await account()).enabled, false);
+  await migrateOrders('20261124000000_nina_servicio_admin.sql');
+  assert.equal((await account()).enabled, true);
+  assert.equal((await rpc('get_table_account', [table], 'admin')).enabled, true);
+  await rejects(submit(1, 'admin'), /no tiene precio/);
+  await save('12.50');
+  const order = await submit(2, 'admin');
+  const move = (action, version, actor = 'admin') => rpc('transition_order', [order, action, version], actor);
+  await rejects(move('start', 0, 'waiter'));
+  await move('start', 0);
+  await move('ready', 1);
+  await rejects(move('deliver', 2, 'kitchen'));
+  await move('deliver', 2);
+  await move('undo_delivery', 3);
+  await move('deliver', 4);
+  const current = await rpc('get_table_account', [table], 'admin');
+  const bill = current.bills[0];
+  const args = [bill.id, current.visit_id, bill.version];
+  await rejects(rpc('pay_and_release_table', args, 'kitchen'));
+  const receipt = await rpc('pay_and_release_table', args, 'admin');
+  assert.equal(Number(receipt.total), 25);
+  assert.deepEqual(await rpc('pay_and_release_table', args, 'admin'), receipt);
+  assert.equal((await account()).visit_id, null);
+  assert.equal((await owner('select paid_by from public.table_bills where id = $1', [bill.id])).rows[0].paid_by, actors.admin);
+  await rejects(rpc('mark_bill_paid', [bill.id, bill.version], 'admin'));
+});
 
 test('ciclo histórico de cuentas antes de la migración a comandas completas', async t => {
   const { db, actors, as, rpc, rejects, owner, table, dish, account, save, submit, complete, payCurrent } = await setupDatabase(t);

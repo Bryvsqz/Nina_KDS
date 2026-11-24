@@ -4,6 +4,12 @@ const recentWindowMs = 10 * 60 * 1000;
 export function createOrderGateway(supabase) {
   return {
     async list(view) {
+      if (view === 'sound') {
+        const { data, error } = await supabase.from('orders').select('id,status,version')
+          .in('status', activeStatuses).abortSignal(AbortSignal.timeout(8000));
+        if (error) throw error;
+        return data;
+      }
       const since = new Date(Date.now() - recentWindowMs).toISOString();
       const active = `status.in.(${activeStatuses.join(',')})`;
       const lineFields = view === 'waiter' ? 'id,dish_name,quantity,note,unit_price' : 'id,dish_name,quantity,note';

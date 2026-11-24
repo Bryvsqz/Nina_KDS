@@ -8,11 +8,13 @@ import useHashNavigation from './useHashNavigation.js';
 import useServiceOrders from './useServiceOrders.js';
 import useTables from './useTables.js';
 import Icon from './Icon.jsx';
+import Kitchen from './Kitchen.jsx';
 import { estimateTotal, formatMoney } from './money.js';
 
 const tableStatuses = { free: 'Libre', pending: 'Pendiente', ready: 'Por servir', attended: 'Atendida' };
 const tableRoute = /^(?:dispatch|table):([0-9a-f-]{36})$/i;
 const isWaiterRoute = value => ['tables', 'draft', 'dispatch', 'service', 'pickup'].includes(value) || tableRoute.test(value);
+const isAdminRoute = value => isWaiterRoute(value) || ['kitchen', 'settings', 'menu'].includes(value) || /^service:table:[0-9a-f-]{36}$/i.test(value);
 
 function filterOrders(orders, filter) {
   if (filter === 'all') return orders;
@@ -78,16 +80,14 @@ function canCorrectDelivery(order, table) {
     && (!table.last_released_at || new Date(order.completedAt) > new Date(table.last_released_at));
 }
 
-export default function WaiterService({ supabase, orderGateway, userId, readOnly = false,
-  selectedTableId, onSelectTable, onBackToTables }) {
-  const [route, navigate] = useHashNavigation('waiter', 'tables', isWaiterRoute, !readOnly);
-  const [readOnlySelectedId, setReadOnlySelectedId] = useState(null);
+export default function WaiterService({ supabase, orderGateway, userId, admin = false, renderSettings }) {
+  const [route, navigate] = useHashNavigation(admin ? 'admin' : 'waiter', 'tables', admin ? isAdminRoute : isWaiterRoute);
   const [tableSelection, setTableSelection] = useState(null);
   const [accountDialog, setAccountDialog] = useState(null);
   const [showDispatchTools, setShowDispatchTools] = useState(false);
-  const selectedId = readOnly ? selectedTableId ?? readOnlySelectedId : route.match(tableRoute)?.[1];
-  const view = readOnly ? (selectedId ? 'dispatch' : 'tables') : ['tables', 'draft'].includes(route) ? route : 'dispatch';
-  const filter = selectedId ?? (route === 'pickup' && !readOnly ? 'pickup' : 'all');
+  const selectedId = route.replace(/^service:/, '').match(tableRoute)?.[1];
+  const view = route === 'service' ? 'tables' : ['tables', 'draft', 'kitchen', 'settings', 'menu'].includes(route) ? route : 'dispatch';
+  const filter = selectedId ?? (route === 'pickup' ? 'pickup' : 'all');
   const activeView = useRef(view);
   const { tables, connection: tableConnection, refresh } = useTables(supabase);
   const { orders, connection, busyOrder, actionMessage, transition, isActionBusy,
@@ -109,17 +109,7 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
   useEffect(() => { setShowDispatchTools(false); }, [route]);
 
   function openDispatch(id) {
-    if (readOnly) {
-      if (onSelectTable) onSelectTable(id);
-      else setReadOnlySelectedId(id);
-    } else navigate(`dispatch:${id}`);
-  }
-
-  function backToTables() {
-    if (readOnly) {
-      if (onBackToTables) onBackToTables();
-      else setReadOnlySelectedId(null);
-    } else navigate('tables');
+    navigate(`dispatch:${id}`);
   }
 
   function openAccount(table, opener) {
@@ -142,7 +132,6 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
   }
 
   function dispatchActions(order) {
-    if (readOnly) return null;
     const isPickup = order.type === 'pickup';
     if (order.status === 'Lista') {
       const busy = isActionBusy(order.id, 'deliver');
@@ -166,18 +155,22 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
   }
 
   return <>
-    {!readOnly && <nav className="waiter-nav" aria-label="Vista de mesero">
-      <button className="waiter-nav-item" aria-pressed={view === 'tables'} onClick={backToTables}><Icon name="table-cells" /><span>Mesas</span></button>
-      <button className="waiter-nav-item waiter-nav-new" aria-label="Nueva comanda" aria-pressed={view === 'draft'} onClick={() => navigate('draft')}>
-        <span className="waiter-nav-plus"><Icon name="plus" /></span><span>Comanda</span>
+    <nav className={admin ? 'waiter-nav admin-bottom-nav' : 'waiter-nav'} aria-label={admin ? 'Vista de administración' : 'Vista de mesero'}>
+      <button className="waiter-nav-item" aria-label="Mesas" title="Mesas" aria-pressed={view === 'tables'} onClick={() => navigate('tables')}><Icon name="table-cells" /></button>
+      {admin && <button className="waiter-nav-item" aria-label="Cocina" title="Cocina" aria-pressed={view === 'kitchen'} onClick={() => navigate('kitchen')}><Icon name="fire" /></button>}
+      <button className="waiter-nav-item waiter-nav-new" aria-label="Nueva comanda" title="Nueva comanda" aria-pressed={view === 'draft'} onClick={() => navigate('draft')}>
+        <span className="waiter-nav-plus"><Icon name="plus" /></span>
       </button>
-      <button className="waiter-nav-item" aria-pressed={view === 'dispatch'} aria-label="Despacho" onClick={() => navigate('dispatch')}>
-        <span className="nav-dispatch-icon"><Icon name="bell-concierge" />{readyCount > 0 && <span className="waiter-nav-count" aria-hidden="true">{readyCount}</span>}</span><span>Despacho</span>
+      <button className="waiter-nav-item" aria-pressed={view === 'dispatch'} aria-label="Despacho" title="Despacho" onClick={() => navigate('dispatch')}>
+        <span className="nav-dispatch-icon"><Icon name="bell-concierge" />{readyCount > 0 && <span className="waiter-nav-count" aria-hidden="true">{readyCount}</span>}</span>
       </button>
-    </nav>}
-    {!readOnly && <div className="draft-screen" hidden={view !== 'draft'}>
+      {admin && <button className="waiter-nav-item" aria-label="Ajustes" title="Ajustes" aria-pressed={view === 'settings' || view === 'menu'} onClick={() => navigate('settings')}><Icon name="sliders" /></button>}
+    </nav>
+    <div className="draft-screen" hidden={view !== 'draft'}>
       <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={draftConfirmed} />
-    </div>}
+    </div>
+    {view === 'kitchen' && <Kitchen orderGateway={orderGateway} />}
+    {admin && renderSettings(view, navigate)}
     {view === 'tables' && <>
       {tableConnection === 'stale' &&
         <p className="notice warning" role="status">Las mesas pueden estar desactualizadas. Se sincronizarán al recuperar la conexión.</p>}
@@ -187,14 +180,14 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
       <div className="heading dispatch-heading">
         <div><h1 id="dispatch-heading" aria-label="Despacho"><Icon name="bell-concierge" /> Pase de Despacho</h1>
         <div className="dispatch-tools-heading">{orders && <span className="count-pill" aria-live="polite">{visibleOrders.length} {visibleOrders.length === 1 ? 'comanda' : 'comandas'}</span>}
-          {!readOnly && <button className="secondary dispatch-tools-button" type="button" aria-label="Opciones de despacho" title="Opciones de despacho" onClick={() => setShowDispatchTools(value => !value)} aria-expanded={showDispatchTools}><Icon name="filter" /></button>}
+          <button className="secondary dispatch-tools-button" type="button" aria-label="Opciones de despacho" title="Opciones de despacho" onClick={() => setShowDispatchTools(value => !value)} aria-expanded={showDispatchTools}><Icon name="filter" /></button>
         </div></div>
         <p>Control de platos para entrega en salón</p>
       </div>
-      {selected && !readOnly && <div className="dispatch-banner"><span>● &nbsp; Mostrando comandas de <strong>{selected.name}</strong></span>
+      {selected && <div className="dispatch-banner"><span>● &nbsp; Mostrando comandas de <strong>{selected.name}</strong></span>
         <button className="secondary" onClick={() => navigate('dispatch')}>Ver todo</button></div>}
-      <div className="dispatch-filter" hidden={!readOnly && !showDispatchTools}>
-        {!readOnly && <label>Destino
+      <div className="dispatch-filter" hidden={!showDispatchTools}>
+        <label>Destino
           <select value={filter} onChange={event => {
             const value = event.target.value;
             if (value === 'all') navigate('dispatch');
@@ -206,12 +199,11 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
             {selectedId && !selected && <option value={selectedId}>Mesa no disponible</option>}
             {tables?.map(table => <option key={table.id} value={table.id}>{table.name}</option>)}
           </select>
-        </label>}
-        {readOnly && <button className="secondary" onClick={backToTables}>Volver a mesas</button>}
+        </label>
         {selected && <div className="table-card-actions">
-          {!readOnly && <button className="secondary" disabled={tableConnection !== 'current'} onClick={() => openDraft(selected)}>
+          <button className="secondary" disabled={tableConnection !== 'current'} onClick={() => openDraft(selected)}>
             Nuevo pedido para esta mesa
-          </button>}
+          </button>
           <button aria-label={`Cuenta de ${selected.name}`} onClick={event => openAccount(selected, event.currentTarget)}>Cuenta</button>
         </div>}
       </div>
@@ -230,7 +222,7 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
         <summary>Entregas ({visibleCompleted.length})</summary>
         <div className="queue dispatch-queue">{visibleCompleted.map(order =>
           <OrderCard order={order} key={order.id} now={now}>
-            {!readOnly && canCorrectDelivery(order, tables?.find(table => table.id === order.tableId)) &&
+            {canCorrectDelivery(order, tables?.find(table => table.id === order.tableId)) &&
               <button className="secondary" disabled={disabled}
                 aria-busy={isActionBusy(order.id, 'undo_delivery')}
                 onClick={() => applyTransition(order, 'undo_delivery', 'Entrega corregida. La comanda volvió a despacho.')}>
@@ -241,6 +233,6 @@ export default function WaiterService({ supabase, orderGateway, userId, readOnly
       </div>
     </section>}
     {accountDialog && <TableAccount key={accountDialog.table.id} supabase={supabase} table={accountDialog.table}
-      opener={accountDialog.opener} readOnly={readOnly} onChanged={refreshTables} onClose={() => setAccountDialog(null)} />}
+      opener={accountDialog.opener} onChanged={refreshTables} onClose={() => setAccountDialog(null)} />}
   </>;
 }

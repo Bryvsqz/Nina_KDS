@@ -16,7 +16,7 @@ function BillLines({ bill }) {
 const paymentNotice = zero => zero ? 'Cuenta cerrada sin cobro. Mesa liberada.' : 'Pago registrado. Mesa liberada.';
 const rejectedPaymentCodes = new Set(['KD001', 'KD002', '42501']);
 
-export default function TableAccount({ supabase, table, opener, readOnly, onChanged, onClose }) {
+export default function TableAccount({ supabase, table, opener, onChanged, onClose }) {
   const { account, connection, refresh } = useTableAccount(supabase, table.id);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
@@ -119,8 +119,7 @@ export default function TableAccount({ supabase, table, opener, readOnly, onChan
       </p>}
       {notice && <p className={notice.warning ? 'notice warning' : 'notice success'} role={notice.warning ? 'alert' : 'status'}>{notice.message}</p>}
       {unconfirmed && <p className="notice warning" role="status">Verificando si el pago quedó registrado.</p>}
-      {account && !account.enabled && <p>El administrador puede activar las cuentas desde Editar menú.</p>}
-      {account?.enabled && <>
+      {account && <>
         {openBill ? <>
           <h3 className="sr-only">{paidBills.length ? 'Cuenta adicional pendiente' : 'Consumo pendiente'}</h3>
           <BillLines bill={openBill} />
@@ -128,10 +127,10 @@ export default function TableAccount({ supabase, table, opener, readOnly, onChan
           <div className="bill-total"><strong>Total a pagar</strong><strong className="money">{formatMoney(account.total_due)}</strong></div>
           {openBill.has_pending && <p className="help-text">Termina de preparar y entregar las comandas antes de cobrar.</p>}
           <div className="bill-actions"><button type="button" className="secondary" disabled={busy} onClick={dismiss}>Cerrar</button>
-          {!readOnly && <button className="pay-action" disabled={busy || Boolean(unconfirmed) || connection !== 'current' || openBill.has_pending || !account.visit_id}
+          <button className="pay-action" disabled={busy || Boolean(unconfirmed) || connection !== 'current' || openBill.has_pending || !account.visit_id}
             aria-busy={busy} onClick={() => pay(openBill)}>
             <Icon name="check" /> {busy ? 'Registrando…' : Number(openBill.total) === 0 ? 'Cerrar sin cobro' : 'Cobrar y liberar'}
-          </button>}</div></footer>
+          </button></div></footer>
         </> : !notice && !unconfirmed && <p>{paidBills.length ? 'Todas las cuentas están saldadas.' : 'Todavía no hay consumo en esta mesa.'}</p>}
         {paidBills.length > 0 && <div className="paid-bills">
           <h3>Cuentas pagadas · {formatMoney(account.total_paid)}</h3>

@@ -1,4 +1,4 @@
-# KDS Cabada
+# Nina
 
 ## Comandas completas y cobro de mesa
 
@@ -6,15 +6,15 @@
 
 1. Para una base nueva, aplica `supabase/sprint1.sql` y todos los archivos de `supabase/migrations/` en orden de nombre. Para una base existente, aplica las migraciones que falten. Antes de `20261123000000_comandas_completas.sql`, termina con la versión anterior cualquier comanda o visita de prueba y deja las mesas libres. El script conserva el catálogo, las cuentas cerradas y el historial. Si detecta actividad pendiente, detiene la migración.
 2. Publica el frontend después de aplicar la migración y actualiza las pestañas de los dispositivos. En **Administrar mesas**, configura los nombres y, si corresponde, zona y capacidad. En **Editar menú**, completa los precios finales en soles de los productos disponibles. Usa `0.00` para cortesías.
-3. Como administrador, abre **Editar menú** y pulsa **Activar cuentas de mesa**. La app exige la activación para enviar comandas al salón. Puedes preparar el menú y probar pedidos para llevar antes.
+3. La migración 20261124000000_nina_servicio_admin.sql habilita las cuentas de mesa automáticamente. Configura un precio para cada producto que quieras ofrecer en salón.
 4. Ensaya el flujo con una base de pruebas y cuentas de mesero, cocina y administración antes de abrir el primer servicio.
 
 ### Operar el sistema
 
-- **Tomar pedidos.** El mesero elige **Mesa** o **Para llevar** en **Nueva comanda**. Para llevar requiere una referencia. Administración también puede tomar y confirmar retiros. La primera comanda de mesa abre una visita y una cuenta. Cada envío crea una comanda independiente, con los precios e indicaciones de ese momento.
+- **Tomar pedidos.** El mesero elige **Mesa** o **Para llevar** en **Nueva comanda**. Para llevar requiere una referencia. Administración usa las mismas pantallas de pedidos, despacho y cocina, y además tiene Ajustes. La primera comanda de mesa abre una visita y una cuenta. Cada envío crea una comanda independiente, con los precios e indicaciones de ese momento.
 - **Preparar y despachar.** Cocina inicia la preparación y marca lista toda la comanda. Desde **Despacho**, el mesero entrega la comanda completa o confirma el retiro. El filtro de destino permite ver solo una mesa o los pedidos para llevar. Las comandas pendientes o en preparación se pueden cancelar desde la cuenta que las creó.
-- **Corregir.** Cocina y administración pueden devolver una comanda lista a preparación antes de entregarla. El mesero puede corregir una entrega de mesa desde **Entregas** mientras la cuenta siga abierta. Tras la corrección, la comanda vuelve a **Lista** y la cuenta queda bloqueada hasta completar la entrega.
-- **Cobrar y liberar.** Abre **Cuenta** desde la tarjeta de mesa o su despacho. El mesero confirma el importe con **Cobrar y liberar**. Para un total de cero, usa **Cerrar sin cobro**. La misma operación registra el pago, cierra la visita y devuelve la mesa a **Libre**. El siguiente pedido abre una visita nueva.
+- **Corregir.** Cocina y administración pueden devolver una comanda lista a preparación antes de entregarla. El mesero o el administrador puede corregir una entrega de mesa desde **Entregas** mientras la cuenta siga abierta. Tras la corrección, la comanda vuelve a **Lista** y la cuenta queda bloqueada hasta completar la entrega.
+- **Cobrar y liberar.** Abre **Cuenta** desde la tarjeta de mesa o su despacho. El mesero o el administrador confirma el importe con **Cobrar y liberar**. Para un total de cero, usa **Cerrar sin cobro**. La misma operación registra el pago, cierra la visita y devuelve la mesa a **Libre**. El siguiente pedido abre una visita nueva.
 - **Recuperar conexión.** La app relee el estado antes de permitir repetir una acción cuyo resultado fue incierto. Si un pedido se preparó para una visita que ya se cerró, conserva los platos y pide seleccionar la mesa de nuevo.
 
 ### Verificar
@@ -121,7 +121,7 @@ El intento de envío se guarda en el navegador del mesero. Usa el mismo navegado
 
 Fuentes oficiales de consulta. [Tablas y SQL Editor de Supabase](https://supabase.com/docs/guides/database/tables) · [Despliegues desde Git en Vercel](https://vercel.com/docs/git) · [Panel de despliegues de Vercel](https://vercel.com/docs/deployments/managing-deployments)
 
-## Configurar KDS desde cero
+## Configurar Nina desde cero
 
 Estas instrucciones preparan el esquema inicial con datos ficticios. Necesitarás una cuenta en Supabase, una cuenta en Vercel y un repositorio Git accesible desde Vercel.
 
@@ -176,7 +176,7 @@ Abre la dirección local que muestra Vite. Inicia sesión con la cuenta de meser
 
 ### 4. Comprobar el flujo
 
-1. Completa precios y activa las cuentas en **Editar menú**. Como mesero, selecciona Mesa 4, agrega dos hamburguesas y revisa el resumen. Baja una cantidad hasta cero y vuelve a agregarla. Las mesas inactivas y platos agotados no deben aparecer.
+1. Completa los precios en **Editar menú**. Como mesero, selecciona Mesa 4, agrega dos hamburguesas y revisa el resumen. Baja una cantidad hasta cero y vuelve a agregarla. Las mesas inactivas y platos agotados no deben aparecer.
 2. Envía la comanda y comprueba que aparece su identificador. Recarga cocina y confirma que sigue allí. Envía otra comanda para la misma mesa y comprueba que tenga otro identificador.
 3. Mantén cocina abierta y envía desde el otro celular. Con buena conexión, comprueba que llega en un máximo de cinco segundos y que se muestran mesa, hora, platos y cantidades. Envía varias comandas para comprobar el orden de llegada.
 4. Prueba también una comanda incompleta y la cola vacía en un proyecto recién creado.

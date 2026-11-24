@@ -86,7 +86,6 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   const [name, setName] = useState('');
   const [category, setCategory] = useState('Platos');
   const [price, setPrice] = useState('');
-  const [billing, setBilling] = useState(null);
   const [busy, setBusy] = useState(false);
   const [busyItem, setBusyItem] = useState(null);
   const [notice, setNotice] = useState(null);
@@ -108,16 +107,12 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   }, [hasUnsavedChanges]);
 
   const refresh = useCallback(async () => {
-    const [{ data, error }, status] = await Promise.all([
-      supabase.from('dishes').select('id,name,available,category,price').order('name').abortSignal(AbortSignal.timeout(8000)),
-      supabase.rpc('get_billing_status').abortSignal(AbortSignal.timeout(8000)),
-    ]);
+    const { data, error } = await supabase.from('dishes').select('id,name,available,category,price').order('name').abortSignal(AbortSignal.timeout(8000));
     if (error) {
       setNotice({ warning: true, text: 'No se pudo actualizar el menú. Revisa la conexión.' });
       return false;
     }
     setDishes(data);
-    setBilling(status.error ? null : status.data);
     return true;
   }, [supabase]);
 
@@ -147,19 +142,6 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
     return result;
   }
 
-  async function activateBilling() {
-    if (saving.current || !window.confirm('¿Activar las cuentas de mesa? Todas las mesas deben estar libres y los productos disponibles deben tener precio. Actualiza los dispositivos antes de iniciar el servicio.')) return;
-    saving.current = true;
-    setBusy(true);
-    setBusyItem('activate');
-    try {
-      const { error } = await supabase.rpc('enable_table_billing').abortSignal(AbortSignal.timeout(8000));
-      await refresh();
-      setNotice(error ? { warning: true, text: ['KD001', '42501'].includes(error.code) ? error.message
-        : 'No se confirmó la activación. Actualiza el menú para comprobar su estado.' } : { text: 'Cuentas de mesa activadas.' });
-    } finally { saving.current = false; setBusy(false); setBusyItem(null); }
-  }
-
   return <>
     <div className="sr-only">
       <h1>Editar menú</h1>
@@ -168,15 +150,6 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
     {notice && <p className={notice.warning ? 'notice warning' : 'notice success'} role={notice.warning ? 'alert' : 'status'}>{notice.text}</p>}
     <div className="admin-menu-layout">
       <div className="admin-menu-settings">
-        {billing && <section className="card admin-billing-status">
-          <h2>Cuentas de mesa</h2>
-          <p>{billing.enabled ? 'Activadas. El mesero puede cobrar y liberar la mesa desde su cuenta.'
-            : `Productos disponibles sin precio: ${billing.unpriced_count}. Configura sus precios y deja las mesas libres para activar las cuentas.`}</p>
-          {!billing.enabled && <button disabled={busy || hasUnsavedChanges || billing.unpriced_count > 0}
-            aria-busy={busyItem === 'activate'} onClick={activateBilling}>
-            {busyItem === 'activate' ? 'Activando…' : 'Activar cuentas de mesa'}
-          </button>}
-        </section>}
         <section className="card">
           <h2>Nuevo producto</h2>
           <form className="table-controls" onSubmit={event => { event.preventDefault(); save(null, name, true, category, price); }}>

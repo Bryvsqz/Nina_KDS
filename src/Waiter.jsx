@@ -16,7 +16,7 @@ function newId() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-function readPending(prefix, pickupOnly) {
+function readPending(prefix) {
   try {
     for (const key of Object.keys(localStorage)) {
       if (!key.startsWith(prefix)) continue;
@@ -24,7 +24,7 @@ function readPending(prefix, pickupOnly) {
       try { attempt = JSON.parse(localStorage.getItem(key)); } catch { continue; }
       if (!attempt?.id || !Array.isArray(attempt.lines)) continue;
       const destination = attempt.destination ?? (attempt.table ? 'table' : 'pickup');
-      if (destination === 'table' && (pickupOnly || !attempt.table)) continue;
+      if (destination === 'table' && !attempt.table) continue;
       if (destination === 'pickup' && !attempt.reference) continue;
       if (destination !== 'table' && destination !== 'pickup') continue;
       return { ...attempt, destination, draftScope: attempt.draftScope ?? destination };
@@ -35,12 +35,12 @@ function readPending(prefix, pickupOnly) {
   return null;
 }
 
-function readDraft(key) {
+function readDraft(key, fallback = 'table') {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (!saved || typeof saved !== 'object') return null;
     return {
-      destination: saved.destination === 'pickup' ? 'pickup' : 'table',
+      destination: saved.destination === 'pickup' || saved.destination === 'table' ? saved.destination : fallback,
       table: typeof saved.table === 'string' ? saved.table : '',
       tableEpoch: typeof saved.tableEpoch === 'string' ? saved.tableEpoch : null,
       reference: typeof saved.reference === 'string' ? saved.reference : '',
@@ -57,19 +57,23 @@ function readDraft(key) {
   }
 }
 
-export default function OrderDraft({ supabase, userId, pickup: pickupOnly = false, tableSelection, onConfirmed }) {
+export default function OrderDraft({ supabase, userId, tableSelection, onConfirmed }) {
   const storagePrefix = `kds:pending:${userId}:`;
   const draftPrefix = `kds:draft:${userId}:`;
-  const draftScope = pickupOnly ? 'pickup' : 'table';
+  const draftScope = 'table';
   const draftKey = draftPrefix + draftScope;
-  const [savedDraft] = useState(() => readDraft(draftKey));
-  const [pending, setPending] = useState(() => readPending(storagePrefix, pickupOnly));
-  const [destination, setDestination] = useState(pickupOnly ? 'pickup' : savedDraft?.destination ?? 'table');
+  const [restored] = useState(() => {
+    const shared = readDraft(draftKey);
+    return shared ? { savedDraft: shared, scope: 'table' }
+      : { savedDraft: readDraft(draftPrefix + 'pickup', 'pickup'), scope: 'pickup' };
+  });
+  const { savedDraft } = restored;
+  const [pending, setPending] = useState(() => readPending(storagePrefix));
+  const [destination, setDestination] = useState(savedDraft?.destination ?? 'table');
   const [tables, setTables] = useState([]);
   const [dishes, setDishes] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [catalogState, setCatalogState] = useState('loading');
-  const [billingEnabled, setBillingEnabled] = useState(null);
   const [table, setTable] = useState(savedDraft?.table ?? '');
   const [tableEpoch, setTableEpoch] = useState(savedDraft?.tableEpoch ?? null);
   const [reference, setReference] = useState(savedDraft?.reference ?? '');
@@ -92,39 +96,40 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
       } else {
         localStorage.removeItem(draftKey);
       }
+      localStorage.removeItem(draftPrefix + 'pickup');
       setDraftStorageError(false);
     } catch {
       setDraftStorageError(true);
     }
-  }, [destination, draftKey, table, tableEpoch, reference, lines, pending]);
+  }, [destination, draftKey, draftPrefix, table, tableEpoch, reference, lines, pending]);
 
   useEffect(() => {
-    if (!pickupOnly && tableSelection) {
+    if (tableSelection) {
       setDestination('table');
       setTable(tableSelection.id);
       setTableEpoch(tableSelection.last_released_at ?? null);
       setFormErrors(current => ({ ...current, destination: null }));
     }
-  }, [pickupOnly, tableSelection]);
+  }, [tableSelection]);
 
   const finishAttempt = useCallback((attempt) => {
     let next = null;
     try {
       localStorage.removeItem(storagePrefix + attempt.id);
-      next = readPending(storagePrefix, pickupOnly);
+      next = readPending(storagePrefix);
     } catch {
       // The server has resolved this attempt even if browser storage is blocked.
     }
     setPending(next);
     setCanRetry(false);
-  }, [pickupOnly, storagePrefix]);
+  }, [storagePrefix]);
 
   const confirmAttempt = useCallback((attempt, orderId) => {
     finishAttempt(attempt);
     if (attempt.draftScope === 'table' || attempt.draftScope === 'pickup') {
       try { localStorage.removeItem(draftPrefix + attempt.draftScope); } catch {}
     }
-    if (attempt.draftScope === draftScope) {
+    if (attempt.draftScope === draftScope || attempt.draftScope === restored.scope) {
       setTable('');
       setTableEpoch(null);
       setReference('');
@@ -133,7 +138,7 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
     }
     setMessage({ text: `Comanda confirmada · ${orderId}`, warning: false });
     onConfirmed?.({ orderId, destination: attempt.destination, tableId: attempt.table ?? null });
-  }, [draftPrefix, draftScope, finishAttempt, onConfirmed]);
+  }, [draftPrefix, draftScope, finishAttempt, onConfirmed, restored.scope]);
 
   useEffect(() => {
     let active = true;
@@ -147,10 +152,9 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
       if (loading) return;
       loading = true;
       const signal = AbortSignal.timeout(8000);
-      const [tableResult, dishResult, billingResult] = await Promise.all([
-        pickupOnly ? { data: [] } : supabase.from('restaurant_tables').select('id,name,last_released_at').eq('active', true).order('name').abortSignal(signal),
+      const [tableResult, dishResult] = await Promise.all([
+        supabase.from('restaurant_tables').select('id,name,last_released_at').eq('active', true).order('name').abortSignal(signal),
         supabase.from('dishes').select('id,name,category,price').eq('available', true).order('name').abortSignal(signal),
-        pickupOnly ? { data: null } : supabase.rpc('get_billing_status').abortSignal(signal),
       ]);
       loading = false;
       if (!active) return;
@@ -160,7 +164,6 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
       }
       setTables(sortTables(tableResult.data));
       setDishes(dishResult.data);
-      setBillingEnabled(billingResult.data?.enabled ?? null);
       setCatalogState('ready');
     }
 
@@ -176,7 +179,7 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
       window.removeEventListener('offline', loadCatalog);
       window.removeEventListener('focus', loadCatalog);
     };
-  }, [supabase, pickupOnly]);
+  }, [supabase]);
 
   useEffect(() => {
     if (!pending || busy) return;
@@ -322,7 +325,6 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
     if (pickup ? !reference.trim() : !selectedTable) {
       errors.destination = pickup ? 'Escribe el nombre o alias para identificar el retiro.' : 'Selecciona una mesa activa.';
     }
-    if (!pickup && billingEnabled === false) errors.destination = 'Pide a administración que active las cuentas de mesa.';
     if (!lines.length) errors.dishes = 'Agrega al menos un producto.';
     if (Object.keys(errors).length) {
       showFormErrors(errors, errors.destination ? 'destination' : 'dishes');
@@ -353,7 +355,7 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
 
   return <>
     <div className="sr-only">
-      <h1>{pickupOnly ? 'Nuevo pedido para llevar' : 'Nueva comanda'}</h1>
+      <h1>Nueva comanda</h1>
     </div>
     {!pending && (table || reference || lines.length > 0) && <div className="draft-save-state" role="status">
       <span>{draftStorageError ? 'No se pudo guardar el borrador en este dispositivo.' : 'Borrador guardado en este dispositivo.'}</span>
@@ -364,13 +366,13 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
       <fieldset className="draft-fields draft-catalog" disabled={Boolean(pending)}>
         <section className="draft-destination">
           <div className="draft-destination-head"><h2>Destino:</h2>
-          {!pickupOnly && <div className="destination-tabs" role="group" aria-label="Destino de la comanda">
+          <div className="destination-tabs" role="group" aria-label="Destino de la comanda">
             <button type="button" className={pickup ? 'secondary' : undefined} aria-pressed={!pickup}
               onClick={() => changeDestination('table')}>Mesa</button>
             <button type="button" className={pickup ? undefined : 'secondary'} aria-pressed={pickup}
               aria-label="Para llevar" onClick={() => changeDestination('pickup')}>Llevar</button>
-          </div>}
-          <span><Icon name="clock" regular /> Directo a KDS</span></div>
+          </div>
+          <span><Icon name="clock" regular /> Directo a cocina</span></div>
           {pickup ? <>
             <label>Nombre o alias para el retiro
               <input ref={destinationRef} value={draftReference} maxLength={60} aria-invalid={Boolean(formErrors.destination)}
@@ -390,9 +392,6 @@ export default function OrderDraft({ supabase, userId, pickup: pickupOnly = fals
             </div>
           </>}
           {formErrors.destination && <p id="destination-error" className="field-error" role="alert">{formErrors.destination}</p>}
-          {!pickup && !pending && billingEnabled === false && !formErrors.destination && <p className="help-text">
-            Administración debe activar las cuentas de mesa para recibir pedidos en salón.
-          </p>}
         </section>
         <section className="draft-products" ref={dishesRef} tabIndex={-1}>
           <h2 className="sr-only">Menú</h2>

@@ -283,6 +283,8 @@ test('tablet: cocina prepara la comanda completa y mantiene visibles indicacione
     orderRow(thirdOrderId, 'Cancelada'),
   ] });
   const first = page.getByRole('article', { name: /Comanda 88888888/ });
+  await expect(page.getByRole('button', { name: 'Activar timbre' })).toBeVisible();
+  await expect(page.getByText('Cola de cocina en tiempo real')).toHaveCount(0);
   const second = page.getByRole('article', { name: /Comanda 99999999/ });
   await expect(first.getByText('Sin cebolla y con ensalada aparte')).toBeVisible();
   const firstCard = await first.boundingBox();
@@ -357,29 +359,45 @@ test('un nuevo consumo abre otra visita después del cobro', async ({ page }) =>
   expect(state.visitId).toBe(secondVisitId);
 });
 
-test('el administrador consulta cuentas y puede crear pedidos para llevar', async ({ page }) => {
+test('el administrador comparte salón, comanda, cocina, despacho y cobro', async ({ page }) => {
   const state = await mockBackend(page, { role: 'admin' });
   await page.getByRole('button', { name: 'Mesas', exact: true }).click();
   const dialog = await openAccount(page);
   await expect(dialog.locator('.bill-total')).toContainText('31.50');
-  await expect(dialog.getByRole('button', { name: 'Cobrar y liberar' })).toHaveCount(0);
+  await confirmPay(page, dialog);
+  await expect(dialog.getByText('Pago registrado. Mesa liberada.')).toBeVisible();
   await dialog.getByRole('button', { name: 'Cerrar cuenta' }).click();
-  await page.getByRole('button', { name: 'Nuevo para llevar' }).click();
+  await page.getByRole('button', { name: 'Nueva comanda' }).click();
+  const tableSelector = page.getByRole('group', { name: 'Mesa activa' });
+  await tableSelector.getByRole('button', { name: 'Mesa 1' }).click();
+  await page.getByRole('button', { name: 'Agregar Hamburguesa' }).click();
+  await page.getByRole('button', { name: 'Enviar comanda' }).click();
+  await expect(page.getByRole('heading', { name: 'Despacho', exact: true })).toBeVisible();
+  expect(state.submissions[0].p_table_id).toBe(tableId);
+  await page.getByRole('button', { name: 'Cocina', exact: true }).click();
+  await page.getByRole('button', { name: 'Iniciar preparación' }).click();
+  await page.getByRole('button', { name: 'Marcar comanda lista' }).click();
+  await page.getByRole('button', { name: 'Despacho', exact: true }).click();
+  await page.getByRole('button', { name: /Entregar comanda/ }).click();
+  await expect(page.getByText('Comanda entregada.')).toBeVisible();
+  await page.getByRole('button', { name: 'Nueva comanda' }).click();
+  await page.getByRole('button', { name: 'Para llevar' }).click();
   await page.getByLabel('Nombre o alias para el retiro').fill('Alex');
   await page.getByRole('button', { name: 'Agregar Hamburguesa' }).click();
   await page.getByRole('button', { name: 'Enviar pedido' }).click();
-  await expect(page.getByRole('heading', { name: 'Retiros', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Despacho', exact: true })).toBeVisible();
   await expect(page.getByRole('article', { name: /Alex/ })).toBeVisible();
-  expect(state.submissions[0].p_pickup_reference).toBe('Alex');
+  expect(state.submissions[1].p_pickup_reference).toBe('Alex');
 });
 
-test('menú: sin precio, validación local, guardado en cero y activación', async ({ page }) => {
+test('menú: sin precio, validación local y guardado en cero', async ({ page }) => {
   const state = await mockBackend(page, { role: 'admin', enabled: false, price: null });
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click();
   await page.getByRole('button', { name: 'Editar menú', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Cuentas de mesa' })).toHaveCount(0);
   await page.getByRole('button', { name: 'Editar Hamburguesa', exact: true }).click();
   const price = page.getByRole('textbox', { name: 'Precio de Hamburguesa', exact: true });
   await expect(price).toHaveAttribute('placeholder', 'Sin precio');
-  await expect(page.getByRole('button', { name: 'Activar cuentas de mesa' })).toBeDisabled();
   await price.fill('1.234');
   await expect(price).toHaveAttribute('aria-invalid', 'true');
   await expect(page.getByRole('button', { name: 'Guardar cambios de Hamburguesa', exact: true })).toBeDisabled();
@@ -388,8 +406,35 @@ test('menú: sin precio, validación local, guardado en cero y activación', asy
   await page.getByRole('button', { name: 'Guardar cambios de Hamburguesa', exact: true }).click();
   await expect(page.getByText('Cambios guardados.')).toBeVisible();
   expect(state.savedPrices).toEqual(['0.00']);
-  await expect(page.getByRole('button', { name: 'Activar cuentas de mesa' })).toBeEnabled();
-  page.once('dialog', confirmation => confirmation.accept());
-  await page.getByRole('button', { name: 'Activar cuentas de mesa' }).click();
-  await expect(page.getByText('Cuentas de mesa activadas.', { exact: true })).toBeVisible();
+});
+
+test('Nina avisa al mesero cuando una comanda queda lista y respeta el silencio', async ({ page }) => {
+  await page.addInitScript(() => {
+    window.playedBells = 0;
+    window.AudioContext = class {
+      state = 'suspended';
+      resume() { this.state = 'running'; return Promise.resolve(); }
+      suspend() { this.state = 'suspended'; return Promise.resolve(); }
+      close() { return Promise.resolve(); }
+      decodeAudioData() { return Promise.resolve({ duration: 0.1 }); }
+      createBufferSource() { return { connect() {}, disconnect() {}, stop() {}, start() { window.playedBells += 1; } }; }
+    };
+  });
+  const state = await mockBackend(page, { orders: [orderRow(firstOrderId, 'En preparación')] });
+  await expect(page).toHaveTitle('Nina');
+  await page.getByRole('button', { name: 'Despacho', exact: true }).click();
+  const ticket = page.getByRole('article', { name: /Comanda 88888888/ });
+  await expect(ticket.getByText('En preparación', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Activar timbre' }).click();
+  await expect(page.getByRole('button', { name: 'Silenciar timbre' })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => window.playedBells)).toBe(0);
+  Object.assign(state.orders[0], { status: 'Lista', version: 2 });
+  await expect.poll(() => page.evaluate(() => window.playedBells)).toBe(1);
+  await page.getByRole('button', { name: 'Silenciar timbre' }).click();
+  await expect(page.getByRole('button', { name: 'Activar timbre' })).toHaveAttribute('aria-pressed', 'false');
+  Object.assign(state.orders[0], { status: 'En preparación', version: 3 });
+  await expect(ticket.getByText('En preparación', { exact: true })).toBeVisible();
+  Object.assign(state.orders[0], { status: 'Lista', version: 4 });
+  await expect(ticket.getByText('Listo para servir')).toBeVisible();
+  expect(await page.evaluate(() => window.playedBells)).toBe(1);
 });

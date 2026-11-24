@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-export default function useServiceOrders(gateway, view) {
+export default function useServiceOrders(gateway, view, enabled = true) {
   const [orders, setOrders] = useState(null);
   const [connection, setConnection] = useState('loading');
   const [busyAction, setBusyAction] = useState(null);
@@ -10,6 +10,7 @@ export default function useServiceOrders(gateway, view) {
   const refresh = useCallback(() => refreshQueue.current?.(), []);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     let active = true;
     let generation = 0;
     let inFlight = null;
@@ -58,7 +59,7 @@ export default function useServiceOrders(gateway, view) {
       window.removeEventListener('focus', update);
       unsubscribe();
     };
-  }, [gateway, view]);
+  }, [gateway, view, enabled]);
 
   async function transition(order, action, { successMessage } = {}) {
     if (actionInFlight.current || connection !== 'current' || !navigator.onLine) return false;

@@ -3,15 +3,12 @@ import { createRoot } from 'react-dom/client';
 import { createClient } from '@supabase/supabase-js';
 import Kitchen from './Kitchen.jsx';
 import WaiterService from './WaiterService.jsx';
-import OrderDraft from './Waiter.jsx';
 import TableManager from './TableManager.jsx';
 import MenuManager from './MenuManager.jsx';
-import PickupService from './PickupService.jsx';
-import useHashNavigation from './useHashNavigation.js';
 import LoadingStatus from './LoadingStatus.jsx';
 import { createOrderGateway } from './orderGateway.js';
 import Icon from './Icon.jsx';
-import dingUrl from './assets/kitchen-ding.mp3';
+import useOrderSound from './useOrderSound.js';
 import '@fontsource-variable/plus-jakarta-sans';
 import '@fontsource-variable/jetbrains-mono';
 import '@fortawesome/fontawesome-free/css/fontawesome.css';
@@ -29,7 +26,7 @@ function Brand({ role }) {
   return <div className="brand">
     <span className="brand-mark"><Icon name="utensils" /></span>
     <div className="brand-content">
-      <strong>GastroKDS <small>PRO</small></strong>
+      <strong>Nina</strong>
       <span className={`brand-role ${role ?? 'login-role'}`}>{roleLabels[role] ?? 'Ingreso'}</span>
     </div>
   </div>;
@@ -61,11 +58,11 @@ function Login() {
     <section className="login" aria-labelledby="login-title">
       <div className="login-intro"><span className="brand-mark"><Icon name="utensils" /></span>
         <h1 id="login-title">Acceso al Sistema</h1>
-        <p>GastroKDS PRO • Gestión de Restaurante</p>
+        <p>Nina</p>
       </div>
       <form onSubmit={login}>
         <label htmlFor="login-email">Correo electrónico</label>
-        <div className="password-field"><Icon name="envelope" regular /><input id="login-email" name="email" type="email" autoComplete="username" placeholder="ej. mesero@gastrokds.pe" required /></div>
+        <div className="password-field"><Icon name="envelope" regular /><input id="login-email" name="email" type="email" autoComplete="username" placeholder="ej. mesero@nina.pe" required /></div>
         <label htmlFor="login-password">Contraseña</label>
         <div className="password-field">
           <Icon name="lock" /><input id="login-password" name="password" type={showPassword ? 'text' : 'password'} autoComplete="current-password" placeholder="••••••••" required />
@@ -75,60 +72,24 @@ function Login() {
         {message && <p className="field-error" role="alert">{message}</p>}
         <button className="login-submit" aria-label="Ingresar" disabled={busy} aria-busy={busy}><Icon name="right-to-bracket" /> {busy ? 'Ingresando…' : 'Ingresar al Sistema'}</button>
       </form>
-      <footer><Icon name="shield-halved" /> GastroKDS PRO</footer>
+      <footer><Icon name="shield-halved" /> Nina</footer>
     </section>
   </main></>;
 }
 
-const adminViews = [
-  ['kitchen', 'Cocina'],
-  ['service', 'Mesas'],
-  ['tables', 'Administrar mesas'],
-  ['menu', 'Editar menú'],
-  ['draft', 'Nuevo para llevar'],
-  ['pickup', 'Retiros'],
-];
-const isAdminView = value => adminViews.some(([id]) => id === value)
-  || /^service:table:[0-9a-f-]{36}$/i.test(value);
-
-function Admin({ userId, onUnsavedMenuChange }) {
-  const [route, navigate] = useHashNavigation('admin', 'tables', isAdminView);
-  const view = route.startsWith('service:table:') ? 'service' : route;
-  const settings = view === 'tables' || view === 'menu';
-  const activeView = useRef(view);
-  useEffect(() => { activeView.current = view; }, [view]);
-  const openPickupAfterSubmit = useCallback(() => {
-    if (activeView.current === 'draft') navigate('pickup');
-  }, [navigate]);
-  return <>
-    <nav className="waiter-nav admin-bottom-nav" aria-label="Vista de administración">
-      <button className="waiter-nav-item" aria-pressed={view === 'service'} onClick={() => navigate('service')}><Icon name="table-cells" /><span>Mesas</span></button>
-      <button className="waiter-nav-item" aria-pressed={view === 'kitchen'} onClick={() => navigate('kitchen')}><Icon name="fire" /><span>Cocina</span></button>
-      <button className="waiter-nav-item waiter-nav-new" aria-pressed={view === 'draft'} aria-label="Nuevo para llevar" onClick={() => navigate('draft')}><span className="waiter-nav-plus"><Icon name="plus" /></span><span>Comanda</span></button>
-      <button className="waiter-nav-item" aria-pressed={view === 'pickup'} onClick={() => navigate('pickup')}><Icon name="bell-concierge" /><span>Despacho</span></button>
-      <button className="waiter-nav-item" aria-pressed={settings} onClick={() => navigate('tables')}><Icon name="sliders" /><span>Ajustes</span></button>
-    </nav>
-    {settings && <div className="admin-heading"><strong>Panel de Administración</strong>
+function AdminSettings({ view, navigate, onUnsavedMenuChange }) {
+  return <div hidden={view !== 'settings' && view !== 'menu'}>
+    <div className="admin-heading"><strong>Panel de Administración</strong>
       <nav className="admin-nav" aria-label="Ajustes">
         <button aria-label="Editar menú" aria-pressed={view === 'menu'} onClick={() => navigate('menu')}>Carta &amp; Stock</button>
-        <button aria-label="Administrar mesas" aria-pressed={view === 'tables'} onClick={() => navigate('tables')}>Mesas</button>
+        <button aria-label="Administrar mesas" aria-pressed={view === 'settings'} onClick={() => navigate('settings')}>Mesas</button>
       </nav>
-    </div>}
-    {view === 'kitchen' && <Kitchen orderGateway={orderGateway} canStart={false} />}
-    {view === 'service' && <WaiterService supabase={supabase} orderGateway={orderGateway} userId={userId} readOnly
-      selectedTableId={route.startsWith('service:table:') ? route.slice('service:table:'.length) : null}
-      onSelectTable={id => navigate(`service:table:${id}`)} onBackToTables={() => navigate('service')} />}
-    <div hidden={view !== 'tables'}>
-      <TableManager supabase={supabase} />
     </div>
-    <div className="draft-screen" hidden={view !== 'draft'}>
-      <OrderDraft supabase={supabase} userId={userId} pickup onConfirmed={openPickupAfterSubmit} />
-    </div>
-    {view === 'pickup' && <PickupService orderGateway={orderGateway} userId={userId} />}
+    {view === 'settings' && <TableManager supabase={supabase} />}
     <div hidden={view !== 'menu'}>
       <MenuManager supabase={supabase} active={view === 'menu'} onUnsavedChange={onUnsavedMenuChange} />
     </div>
-  </>;
+  </div>;
 }
 
 function Staff({ userId }) {
@@ -136,6 +97,7 @@ function Staff({ userId }) {
   const [profileState, setProfileState] = useState('loading');
   const [unsavedMenu, setUnsavedMenu] = useState(false);
   const profileRequest = useRef(0);
+  const sound = useOrderSound(orderGateway, role);
 
   const loadProfile = useCallback(async () => {
     const request = ++profileRequest.current;
@@ -166,14 +128,18 @@ function Staff({ userId }) {
       <Brand role={role} />
       <div className="header-controls">
         <span className={`role-chip ${role ?? ''}`}><Icon name={role === 'kitchen' ? 'fire' : role === 'admin' ? 'sliders' : 'bell-concierge'} /> {roleLabels[role] ?? 'Ingreso'}</span>
-        <button onClick={() => new Audio(dingUrl).play().catch(() => {})} aria-label="Probar timbre" title="Probar timbre"><Icon name="bell" /></button>
+        {role && <button type="button" className="header-bell" onClick={sound.toggle} aria-pressed={sound.enabled}
+          aria-label={sound.enabled ? 'Silenciar timbre' : 'Activar timbre'} title={sound.enabled ? 'Silenciar timbre' : 'Activar timbre'}>
+          <Icon name={sound.enabled ? 'bell' : 'bell-slash'} />
+        </button>}
         <button onClick={signOut} aria-label="Salir" title="Salir"><Icon name="right-from-bracket" /></button>
       </div>
     </header>
     <main className={role === 'waiter' || role === 'admin' ? 'waiter-main' : undefined}>
       {role === 'waiter' && <WaiterService supabase={supabase} orderGateway={orderGateway} userId={userId} />}
-      {role === 'kitchen' && <Kitchen orderGateway={orderGateway} canStart />}
-      {role === 'admin' && <Admin userId={userId} onUnsavedMenuChange={setUnsavedMenu} />}
+      {role === 'kitchen' && <Kitchen orderGateway={orderGateway} />}
+      {role === 'admin' && <WaiterService supabase={supabase} orderGateway={orderGateway} userId={userId} admin
+        renderSettings={(view, navigate) => <AdminSettings view={view} navigate={navigate} onUnsavedMenuChange={setUnsavedMenu} />} />}
       {!role && <div className="card">
         {profileState === 'error'
           ? <p role="alert">No se pudo cargar la cuenta. Revisa la conexión o pide al administrador que confirme tu rol.</p>
