@@ -1,20 +1,23 @@
-# Nina
+# Nina KDS
 
 ## Comandas completas y cobro de mesa
 
 ### Preparar el primer servicio
 
 1. Para una base nueva, aplica `supabase/sprint1.sql` y todos los archivos de `supabase/migrations/` en orden de nombre. Para una base existente, aplica las migraciones que falten. Antes de `20261123000000_comandas_completas.sql`, termina con la versión anterior cualquier comanda o visita de prueba y deja las mesas libres. El script conserva el catálogo, las cuentas cerradas y el historial. Si detecta actividad pendiente, detiene la migración.
-2. Publica el frontend después de aplicar la migración y actualiza las pestañas de los dispositivos. En **Administrar mesas**, configura los nombres y, si corresponde, zona y capacidad. En **Editar menú**, completa los precios finales en soles de los productos disponibles. Usa `0.00` para cortesías.
+2. Aplica `20261125000000_nina_stock_ventas.sql` antes de publicar este frontend y actualiza las pestañas de los dispositivos. En **Administrar mesas**, configura los nombres y, si corresponde, zona y capacidad. En **Carta y Stock**, completa los precios finales en soles de los productos disponibles. Usa `0.00` para cortesías.
 3. La migración 20261124000000_nina_servicio_admin.sql habilita las cuentas de mesa automáticamente. Configura un precio para cada producto que quieras ofrecer en salón.
 4. Ensaya el flujo con una base de pruebas y cuentas de mesero, cocina y administración antes de abrir el primer servicio.
 
 ### Operar el sistema
 
-- **Tomar pedidos.** El mesero elige **Mesa** o **Para llevar** en **Nueva comanda**. Para llevar requiere una referencia. Administración usa las mismas pantallas de pedidos, despacho y cocina, y además tiene Ajustes. La primera comanda de mesa abre una visita y una cuenta. Cada envío crea una comanda independiente, con los precios e indicaciones de ese momento.
-- **Preparar y despachar.** Cocina inicia la preparación y marca lista toda la comanda. Desde **Despacho**, el mesero entrega la comanda completa o confirma el retiro. El filtro de destino permite ver solo una mesa o los pedidos para llevar. Las comandas pendientes o en preparación se pueden cancelar desde la cuenta que las creó.
+- **Tomar pedidos.** En **Nueva comanda**, elige **Mesa** o **Para llevar**. Para llevar requiere una referencia. Usa **Nota de la comanda** para indicaciones. Para empacar algo pedido desde el salón, añade la instrucción a la comanda o envía una comanda aparte para la misma mesa. Ambas se cargan a la cuenta de la mesa.
+- **Preparar y despachar.** Cocina inicia la preparación y marca lista toda la comanda. **Demorada** aparece desde los 30 minutos mientras esté pendiente o en preparación. El reloj se detiene al entregar o cancelar. El filtro de Despacho permite ver solo una mesa o los pedidos para llevar.
 - **Corregir.** Cocina y administración pueden devolver una comanda lista a preparación antes de entregarla. El mesero o el administrador puede corregir una entrega de mesa desde **Entregas** mientras la cuenta siga abierta. Tras la corrección, la comanda vuelve a **Lista** y la cuenta queda bloqueada hasta completar la entrega.
 - **Cobrar y liberar.** Abre **Cuenta** desde la tarjeta de mesa o su despacho. El mesero o el administrador confirma el importe con **Cobrar y liberar**. Para un total de cero, usa **Cerrar sin cobro**. La misma operación registra el pago, cierra la visita y devuelve la mesa a **Libre**. El siguiente pedido abre una visita nueva.
+- **Cobrar retiros.** Pulsa **Registrar pago** antes o después de **Confirmar retiro**. Los retiros entregados y pendientes de pago aparecen en **Por cobrar**. Tras registrar el pago, la comanda queda bloqueada para cancelación.
+- **Gestionar stock.** En **Carta y Stock**, registra la cantidad disponible y el motivo del ajuste. Deja la cantidad vacía para operar sin control de stock. Cada envío confirmado descuenta las unidades y una cancelación las devuelve si cocina todavía no empezó a preparar.
+- **Consultar ventas.** Desde **Ajustes → Ventas**, administración consulta el día o rango por fecha de pago en Lima. El reporte incluye cobros, productos y el tiempo hasta que las comandas quedaron listas por primera vez.
 - **Recuperar conexión.** La app relee el estado antes de permitir repetir una acción cuyo resultado fue incierto. Si un pedido se preparó para una visita que ya se cerró, conserva los platos y pide seleccionar la mesa de nuevo.
 
 ### Verificar
@@ -22,7 +25,8 @@
 1. Ejecuta `npm test`, `npm run build` y `npm run test:ui`. Las pruebas de navegador usan respuestas simuladas de Supabase. En Windows usan Edge. En otros sistemas instala Chromium con `npx playwright install chromium`.
 2. En Supabase de prueba, abre dos sesiones de mesero y una de cocina. Envía dos comandas a la misma mesa, entrega la primera y comprueba que la segunda sigue pendiente. Intenta completar la misma entrega y el mismo cobro desde ambos dispositivos. Comprueba que cada acción queda registrada una sola vez.
 3. En una mesa atendida, enfrenta **Cobrar y liberar** con el envío de otra comanda o con **Corregir entrega**. Si entra primero el pedido o la corrección, el cobro exige actualizar la cuenta o terminar el servicio. Si entra primero el cobro, un borrador anterior exige elegir mesa de nuevo y una corrección anterior se rechaza.
-4. Prueba retiros desde ambos roles, el cierre de una cuenta de cero y una comanda con indicaciones largas. Repite en celular y tablet y simula la pérdida de conexión durante el cobro. Registra latencia de refresco y reconexión y ensaya una restauración de respaldo del proyecto de prueba antes de usarlo en servicio.
+4. Prueba un retiro cobrado antes de entregarlo y otro cobrado desde **Por cobrar**. En dos sesiones, intenta comprar la última unidad y registrar el mismo pago. Comprueba el ajuste al cancelar antes de preparar, la nota al recargar y el rango de Ventas al cambiar de día en Lima.
+5. Repite en celular y tablet y simula una pérdida de conexión durante el envío y el cobro. Registra latencia de refresco y reconexión y ensaya una restauración de respaldo del proyecto de prueba antes de usarlo en servicio.
 
 ## Migraciones anteriores
 
@@ -121,7 +125,7 @@ El intento de envío se guarda en el navegador del mesero. Usa el mismo navegado
 
 Fuentes oficiales de consulta. [Tablas y SQL Editor de Supabase](https://supabase.com/docs/guides/database/tables) · [Despliegues desde Git en Vercel](https://vercel.com/docs/git) · [Panel de despliegues de Vercel](https://vercel.com/docs/deployments/managing-deployments)
 
-## Configurar Nina desde cero
+## Configurar Nina KDS desde cero
 
 Estas instrucciones preparan el esquema inicial con datos ficticios. Necesitarás una cuenta en Supabase, una cuenta en Vercel y un repositorio Git accesible desde Vercel.
 

@@ -5,6 +5,7 @@ import LoadingStatus from './LoadingStatus.jsx';
 import { estimateTotal, formatMoney } from './money.js';
 import Icon from './Icon.jsx';
 import DishThumbnail from './DishThumbnail.jsx';
+import { consolidateOrderNote } from './orderPresentation.js';
 
 function newId() {
   if (crypto.randomUUID) return crypto.randomUUID();
@@ -39,18 +40,18 @@ function readDraft(key, fallback = 'table') {
   try {
     const saved = JSON.parse(localStorage.getItem(key));
     if (!saved || typeof saved !== 'object') return null;
+    const lines = Array.isArray(saved.lines) ? saved.lines.filter(line =>
+      typeof line?.id === 'string' && typeof line.dishId === 'string'
+      && Number.isInteger(line.quantity) && line.quantity > 0) : [];
     return {
       destination: saved.destination === 'pickup' || saved.destination === 'table' ? saved.destination : fallback,
       table: typeof saved.table === 'string' ? saved.table : '',
       tableEpoch: typeof saved.tableEpoch === 'string' ? saved.tableEpoch : null,
       reference: typeof saved.reference === 'string' ? saved.reference : '',
-      lines: Array.isArray(saved.lines) ? saved.lines.filter(line =>
-        typeof line?.id === 'string' && typeof line.dishId === 'string'
-        && Number.isInteger(line.quantity) && line.quantity > 0)
-        .map(line => ({ id: line.id, dishId: line.dishId,
+      note: consolidateOrderNote(saved.note, lines),
+      lines: lines.map(line => ({ id: line.id, dishId: line.dishId,
           name: typeof line.name === 'string' ? line.name : '',
-          quantity: line.quantity,
-          note: typeof line.note === 'string' ? line.note : '' })) : [],
+          quantity: line.quantity })),
     };
   } catch {
     return null;
@@ -77,6 +78,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
   const [table, setTable] = useState(savedDraft?.table ?? '');
   const [tableEpoch, setTableEpoch] = useState(savedDraft?.tableEpoch ?? null);
   const [reference, setReference] = useState(savedDraft?.reference ?? '');
+  const [note, setNote] = useState(savedDraft?.note ?? '');
   const [lines, setLines] = useState(savedDraft?.lines ?? []);
   const [message, setMessage] = useState(null);
   const [formErrors, setFormErrors] = useState({});
@@ -91,8 +93,8 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
   useEffect(() => {
     if (pending) return;
     try {
-      if (table || reference || lines.length) {
-        localStorage.setItem(draftKey, JSON.stringify({ destination, table, tableEpoch, reference, lines }));
+      if (table || reference || note || lines.length) {
+        localStorage.setItem(draftKey, JSON.stringify({ destination, table, tableEpoch, reference, note, lines }));
       } else {
         localStorage.removeItem(draftKey);
       }
@@ -101,7 +103,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
     } catch {
       setDraftStorageError(true);
     }
-  }, [destination, draftKey, draftPrefix, table, tableEpoch, reference, lines, pending]);
+  }, [destination, draftKey, draftPrefix, table, tableEpoch, reference, note, lines, pending]);
 
   useEffect(() => {
     if (tableSelection) {
@@ -133,6 +135,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
       setTable('');
       setTableEpoch(null);
       setReference('');
+      setNote('');
       setLines([]);
       setFormErrors({});
     }
@@ -154,7 +157,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
       const signal = AbortSignal.timeout(8000);
       const [tableResult, dishResult] = await Promise.all([
         supabase.from('restaurant_tables').select('id,name,last_released_at').eq('active', true).order('name').abortSignal(signal),
-        supabase.from('dishes').select('id,name,category,price').eq('available', true).order('name').abortSignal(signal),
+        supabase.from('dishes').select('id,name,category,price,stock_quantity').eq('available', true).order('name').abortSignal(signal),
       ]);
       loading = false;
       if (!active) return;
@@ -224,11 +227,11 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
     };
   }, [busy, confirmAttempt, pending, supabase]);
 
-  function addDish(dish, separateLine = false) {
+  function addDish(dish) {
     setFormErrors(current => ({ ...current, dishes: null }));
-    const newLine = { id: newId(), dishId: dish.id, name: dish.name, quantity: 1, note: '' };
+    const newLine = { id: newId(), dishId: dish.id, name: dish.name, quantity: 1 };
     setLines(current => {
-      const matching = separateLine ? null : current.find(line => line.dishId === dish.id && !line.note.trim());
+      const matching = current.find(line => line.dishId === dish.id);
       if (!matching) return [...current, newLine];
       return current.map(line => line.id === matching.id ? { ...line, quantity: line.quantity + 1 } : line);
     });
@@ -244,6 +247,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
     setTable('');
     setTableEpoch(null);
     setReference('');
+    setNote('');
     setLines([]);
     setMessage(null);
     setFormErrors({});
@@ -288,12 +292,13 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
       const { data, error } = await supabase.rpc(sendsPickup ? 'submit_pickup_order' : 'submit_order', {
         p_request_id: attempt.id,
         ...rpcDestination,
+        p_note: attempt.note ?? null,
         p_items: attempt.lines.map(line => ({ dish_id: line.dishId, quantity: line.quantity, note: line.note })),
       }).abortSignal(AbortSignal.timeout(8000));
 
       if (data && !error) {
         confirmAttempt(attempt, data);
-      } else if (['KD001', 'KD002', '42501'].includes(error?.code)) {
+      } else if (['KD001', 'KD002', 'KD004', '42501'].includes(error?.code)) {
         finishAttempt(attempt);
         setDestination(attempt.destination);
         if (sendsPickup) setReference(attempt.reference);
@@ -302,7 +307,8 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
           setTableEpoch(error.code === 'KD002' ? null : attempt.tableEpoch ?? null);
           if (error.code === 'KD002') showFormErrors({ destination: error.message }, 'destination');
         }
-        setLines(attempt.lines);
+        setNote(consolidateOrderNote(attempt.note, attempt.lines));
+        setLines(attempt.lines.map(({ id, dishId, name, quantity }) => ({ id, dishId, name, quantity })));
         setMessage({ text: error.message, warning: true });
       } else {
         setMessage(uncertain);
@@ -340,6 +346,7 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
       id: newId(),
       destination,
       draftScope,
+      note: note.trim() || null,
       ...(pickup ? { reference: reference.trim() } : { table, tableEpoch, tableName: selectedTable.name }),
       lines: lines.map((line, index) => ({ ...line, name: selectedDishes[index].name, price: selectedDishes[index].price })),
     });
@@ -351,13 +358,20 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
   const draftReference = pending?.reference ?? reference;
   const estimatedTotal = estimateTotal(draftLines, dishes, Boolean(pending));
   const visibleDishes = selectedCategory === 'Todos' ? dishes : dishes.filter(dish => dish.category === selectedCategory);
-  const productCount = draftLines.reduce((total, line) => total + line.quantity, 0);
+  let productCount = 0;
+  const quantities = new Map();
+  for (const line of draftLines) {
+    const item = quantities.get(line.dishId) ?? { firstLineId: line.id, quantity: 0 };
+    item.quantity += line.quantity;
+    quantities.set(line.dishId, item);
+    productCount += line.quantity;
+  }
 
   return <>
     <div className="sr-only">
       <h1>Nueva comanda</h1>
     </div>
-    {!pending && (table || reference || lines.length > 0) && <div className="draft-save-state" role="status">
+    {!pending && (table || reference || note || lines.length > 0) && <div className="draft-save-state" role="status">
       <span>{draftStorageError ? 'No se pudo guardar el borrador en este dispositivo.' : 'Borrador guardado en este dispositivo.'}</span>
       <button className="text-button" onClick={discardDraft}>Descartar borrador</button>
     </div>}
@@ -406,16 +420,15 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
           <div className="product-list">
           {catalogState === 'ready' && !visibleDishes.length && <p>No hay productos disponibles.</p>}
           {visibleDishes.map(dish => {
-            const dishLines = draftLines.filter(line => line.dishId === dish.id);
-            const removableLine = dishLines.find(line => !line.note.trim());
-            const quantity = dishLines.reduce((total, line) => total + line.quantity, 0);
+            const { firstLineId, quantity = 0 } = quantities.get(dish.id) ?? {};
             return <div className="dish" key={dish.id}>
-              <div className="dish-info"><DishThumbnail name={dish.name} /><div><span className="dish-category">{dish.category}</span><strong>{dish.name}</strong><span className="dish-price">{formatMoney(dish.price)}</span></div></div>
+              <div className="dish-info"><DishThumbnail name={dish.name} /><div><span className="dish-category">{dish.category}</span><strong>{dish.name}</strong><span className="dish-price">{formatMoney(dish.price)}</span>
+                {dish.stock_quantity != null && <span className="dish-stock">{dish.stock_quantity === 0 ? 'Agotado' : `${dish.stock_quantity} disponibles`}</span>}</div></div>
               <div className="counter">
-                <button type="button" className="secondary" disabled={!removableLine}
-                  aria-label={`Quitar ${dish.name}`} onClick={() => changeQuantity(removableLine.id, -1)}>−</button>
+                <button type="button" className="secondary" disabled={!firstLineId}
+                  aria-label={`Quitar ${dish.name}`} onClick={() => changeQuantity(firstLineId, -1)}>−</button>
                 <span>{quantity}</span>
-                <button type="button" aria-label={`Agregar ${dish.name}`} onClick={() => addDish(dish)}>+</button>
+                <button type="button" disabled={dish.stock_quantity != null && quantity >= dish.stock_quantity} aria-label={`Agregar ${dish.name}`} onClick={() => addDish(dish)}>+</button>
               </div>
             </div>;
           })}
@@ -425,33 +438,31 @@ export default function OrderDraft({ supabase, userId, tableSelection, onConfirm
 
       <section className="card draft-summary">
         {draftLines.length > 0 && <details className="draft-notes">
-        <summary>Detalle e indicaciones</summary>
+        <summary>Detalle de productos</summary>
         <fieldset className="draft-fields" disabled={Boolean(pending)}>
           {draftLines.map((line, index) => {
             const dish = dishes.find(entry => entry.id === line.dishId);
             const name = pending ? line.name : dish?.name ?? line.name;
             const unitPrice = pending ? line.price : dish?.price;
+            const canAdd = dish && (dish.stock_quantity == null || quantities.get(dish.id).quantity < dish.stock_quantity);
             return <div className="draft-line" key={line.id}>
               <div className="dish line-header">
                 <strong>{name}{!dish && !pending && catalogState === 'ready' && ' · No disponible'}</strong>
                 <div className="counter">
                   <button className="secondary" aria-label={`Quitar una porción de ${name}, línea ${index + 1}`} onClick={() => changeQuantity(line.id, -1)}>−</button>
                   <span>{line.quantity}</span>
-                  <button className="secondary" disabled={!dish} aria-label={`Sumar una porción de ${name}, línea ${index + 1}`} onClick={() => changeQuantity(line.id, 1)}>+</button>
+                  <button className="secondary" disabled={!canAdd} aria-label={`Sumar una porción de ${name}, línea ${index + 1}`} onClick={() => changeQuantity(line.id, 1)}>+</button>
                 </div>
               </div>
               <p className="help-text">{formatMoney(unitPrice)} por unidad</p>
-              <label>Indicaciones <span className="muted">(opcional)</span>
-                <textarea rows="2" value={line.note} aria-label={`Indicaciones para ${name}, línea ${index + 1}`} onChange={event => {
-                  const note = event.target.value;
-                  setLines(current => current.map(entry => entry.id === line.id ? { ...entry, note } : entry));
-                }} />
-              </label>
-              {dish && !pending && <button className="secondary" onClick={() => addDish(dish, true)}>Otra línea de {name}</button>}
             </div>;
           })}
         </fieldset>
         </details>}
+        <label className="draft-order-note">Nota de la comanda <span className="muted">(opcional)</span>
+          <textarea rows="2" disabled={Boolean(pending)} value={pending ? consolidateOrderNote(pending.note, pending.lines) : note}
+            onChange={event => setNote(event.target.value)} />
+        </label>
         <div className="draft-total">
           <span><strong className="draft-target">{pickup ? 'LLEVAR' : draftTableName || 'MESA'}</strong> <span aria-live="polite">{productCount} {productCount === 1 ? 'plato seleccionado' : 'platos seleccionados'}</span></span>
           <strong><small>Total</small>{estimatedTotal === null ? 'Precio pendiente' : formatMoney(estimatedTotal)}</strong>

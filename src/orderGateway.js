@@ -14,7 +14,7 @@ export function createOrderGateway(supabase) {
       const active = `status.in.(${activeStatuses.join(',')})`;
       const lineFields = view === 'waiter' ? 'id,dish_name,quantity,note,unit_price' : 'id,dish_name,quantity,note';
       const query = supabase.from('orders')
-        .select(`id,created_at,completed_at,cancelled_at,status,version,table_id,table_name,submitted_by,order_type,pickup_reference,bill_id,bill:table_bills(status),order_items(${lineFields})`
+        .select(`id,created_at,completed_at,cancelled_at,status,version,table_id,table_name,submitted_by,order_type,pickup_reference,pickup_tracks_payment,pickup_paid_at,note,bill_id,bill:table_bills(status),order_items(${lineFields})`
           + (view === 'waiter' ? ',open_bill:table_bills()' : ''))
         .order('created_at').order('id');
 
@@ -24,7 +24,7 @@ export function createOrderGateway(supabase) {
         query.in('status', activeStatuses).eq('order_type', 'pickup');
       } else {
         query.eq('open_bill.status', 'open').or(
-          `${active},and(order_type.eq.table,status.eq.Entregada,or(completed_at.gte.${since},open_bill.not.is.null))`,
+          `${active},and(order_type.eq.table,status.eq.Entregada,or(completed_at.gte.${since},open_bill.not.is.null)),and(order_type.eq.pickup,status.eq.Entregada,pickup_tracks_payment.eq.true,pickup_paid_at.is.null)`,
         );
       }
 
@@ -42,6 +42,9 @@ export function createOrderGateway(supabase) {
         submittedBy: row.submitted_by,
         type: row.order_type,
         pickupReference: row.pickup_reference,
+        tracksPayment: row.pickup_tracks_payment,
+        pickupPaidAt: row.pickup_paid_at,
+        note: row.note,
         billId: row.bill_id,
         billStatus: row.bill?.status,
         items: row.order_items.map(item => ({
@@ -59,9 +62,17 @@ export function createOrderGateway(supabase) {
     },
 
     async transition({ id, version }, action) {
-      const { data, error } = await supabase.rpc('transition_order', {
-        p_order_id: id, p_action: action, p_expected_version: version,
-      }).abortSignal(AbortSignal.timeout(8000));
+      const request = action === 'pay_pickup'
+        ? supabase.rpc('register_pickup_payment', { p_order_id: id })
+        : supabase.rpc('transition_order', { p_order_id: id, p_action: action, p_expected_version: version });
+      const { data, error } = await request.abortSignal(AbortSignal.timeout(8000));
+      if (error) throw error;
+      return data;
+    },
+
+    async findPickupPayment(id) {
+      const { data, error } = await supabase.rpc('find_pickup_payment', { p_order_id: id })
+        .abortSignal(AbortSignal.timeout(8000));
       if (error) throw error;
       return data;
     },

@@ -14,26 +14,30 @@ const secondVisitId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const menuItem = { id: dishId, name: 'Hamburguesa', available: true, category: 'Platos' };
 const activeStatuses = ['Pendiente', 'En preparación', 'Lista'];
 
-function orderRow(id, status, { table = tableId, note = '', reference = null, quantity = 3 } = {}) {
+function orderRow(id, status, {
+  table = tableId, note = '', generalNote = null, reference = null, quantity = 3,
+  createdAt = new Date().toISOString(), price = '10.50',
+} = {}) {
   return {
-    id, status, version: 0, created_at: new Date().toISOString(), submitted_by: userId,
+    id, status, note: generalNote, version: 0, created_at: createdAt, submitted_by: userId,
     completed_at: status === 'Entregada' ? new Date().toISOString() : null,
     cancelled_at: status === 'Cancelada' ? new Date().toISOString() : null,
     table_id: reference ? null : table, table_name: reference ? null : table === tableId ? 'Mesa 1' : 'Mesa 2',
     order_type: reference ? 'pickup' : 'table', pickup_reference: reference,
+    pickup_tracks_payment: Boolean(reference), pickup_paid_at: null,
     bill_id: reference ? null : billId, bill: reference ? null : { status: 'open' },
-    order_items: [{ id: `line-${id}`, dish_name: menuItem.name, quantity, note }],
+    order_items: [{ id: `line-${id}`, dish_name: menuItem.name, quantity, note, unit_price: price }],
   };
 }
 
 async function mockBackend(page, {
   role = 'waiter', enabled = true, price = '10.50', total = '31.50',
-  payment = 'success', submission = 'success', pickup = 'success', orders = [],
+  payment = 'success', submission = 'success', pickup = 'success', pickupPayment = 'success', orders = [], stock = null,
 } = {}) {
   const state = {
     enabled, price, total, occupied: true, visitId, billId, version: 4, lastReleasedAt: null,
     paymentCalls: [], paidBills: new Map(), submissions: [], confirmedSubmissions: new Map(),
-    savedPrices: [], transitions: [], orders,
+    savedPrices: [], stock, stockVersion: 0, stockChanges: [], pickupPayments: [], salesFilters: [], transitions: [], orders,
   };
   const activeOrdersFor = id => state.orders.filter(order => order.table_id === id && activeStatuses.includes(order.status));
   const items = () => [{
@@ -75,11 +79,15 @@ async function mockBackend(page, {
       };
     } else if (path.endsWith('/profiles')) data = [{ role }];
     else if (path.endsWith('/restaurant_tables') || path.endsWith('/rpc/get_service_tables')) data = tables();
-    else if (path.endsWith('/dishes')) data = [{ ...menuItem, price: state.price }];
+    else if (path.endsWith('/dishes')) data = [{
+      ...menuItem, price: state.price, stock_quantity: state.stock, stock_version: state.stockVersion,
+    }];
     else if (path.endsWith('/orders')) {
       const kitchen = role === 'kitchen' || url.searchParams.get('or')?.includes('Cancelada');
-      data = state.orders.filter(order => activeStatuses.includes(order.status)
-        || (kitchen ? order.status === 'Cancelada' : order.order_type === 'table' && order.status === 'Entregada'));
+      data = state.orders.filter(order => activeStatuses.includes(order.status) || (kitchen
+        ? order.status === 'Cancelada'
+        : order.status === 'Entregada' && (order.order_type === 'table'
+          || (order.pickup_tracks_payment && !order.pickup_paid_at))));
       if (url.searchParams.get('order_type') === 'eq.pickup') data = data.filter(order => order.order_type === 'pickup');
     } else if (path.endsWith('/rpc/get_billing_status')) {
       data = { enabled: state.enabled, unpriced_count: state.price === null ? 1 : 0 };
@@ -139,8 +147,17 @@ async function mockBackend(page, {
         } });
         return;
       }
-      const order = orderRow(thirdOrderId, 'Pendiente', {
-        reference: body.p_pickup_reference, note: body.p_items[0].note, quantity: body.p_items[0].quantity,
+      if (!forPickup && submission === 'stock') {
+        state.stock = 0;
+        await route.fulfill({ status: 409, json: {
+          code: 'KD004', message: 'Stock insuficiente para Hamburguesa. Disponibles: 0',
+        } });
+        return;
+      }
+      const id = state.orders.some(order => order.id === thirdOrderId) ? body.p_request_id : thirdOrderId;
+      const order = orderRow(id, 'Pendiente', {
+        reference: body.p_pickup_reference, generalNote: body.p_note, note: body.p_items[0].note,
+        quantity: body.p_items[0].quantity, price: state.price,
       });
       if (!forPickup) {
         if (!state.occupied) {
@@ -157,6 +174,33 @@ async function mockBackend(page, {
       data = order.id;
     } else if (path.endsWith('/rpc/find_submitted_order')) {
       data = state.confirmedSubmissions.get(body.p_request_id) ?? null;
+    } else if (path.endsWith('/rpc/register_pickup_payment')) {
+      state.pickupPayments.push(body.p_order_id);
+      const order = state.orders.find(record => record.id === body.p_order_id);
+      order.pickup_paid_at ??= new Date().toISOString();
+      data = { id: order.id, paid_at: order.pickup_paid_at };
+      if (pickupPayment === 'lost' && order.status === 'Entregada') { await route.abort('failed'); return; }
+    } else if (path.endsWith('/rpc/find_pickup_payment')) {
+      const order = state.orders.find(record => record.id === body.p_order_id);
+      data = order?.pickup_paid_at ? { id: order.id, paid_at: order.pickup_paid_at } : null;
+    } else if (path.endsWith('/rpc/adjust_dish_stock')) {
+      state.stockChanges.push(body);
+      state.stock = body.p_quantity;
+      state.stockVersion += 1;
+      data = { quantity: state.stock, version: state.stockVersion };
+    } else if (path.endsWith('/rpc/sales_report')) {
+      state.salesFilters.push(body);
+      data = {
+        summary: { total: 31.5, count: 1, average_ticket: 31.5, table_total: 0, pickup_total: 31.5 },
+        preparation: { count: 2, average_seconds: 1515, on_time_pct: 50 },
+        days: [{ day: body.p_from, count: 1, total: 31.5 }],
+        receipts: [{
+          id: firstOrderId, channel: 'pickup', reference: 'Rosa', paid_at: '2026-11-24T18:00:00.000Z',
+          total: 31.5, items: [{ id: dishId, name: 'Hamburguesa', quantity: 3, unit_price: 10.5, total: 31.5 }],
+        }],
+        top_units: [{ dish_id: dishId, name: 'Hamburguesa', units: 3, total: 31.5 }],
+        top_amount: [{ dish_id: dishId, name: 'Hamburguesa', units: 3, total: 31.5 }],
+      };
     } else if (path.endsWith('/rpc/save_menu_item')) {
       state.savedPrices.push(body.p_price);
       state.price = body.p_price;
@@ -310,18 +354,25 @@ test('el mesero retoma un envío para llevar tras recargar, con destino e intent
   const reference = page.getByLabel('Nombre o alias para el retiro');
   await reference.fill('Rosa');
   await page.getByRole('button', { name: 'Agregar Hamburguesa' }).click();
+  const generalNote = page.getByLabel(/Nota de la comanda/);
+  await generalNote.fill('Empacar en dos bolsas');
   await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Reintentar envío' })).toBeVisible();
   await page.reload();
   await expect(reference).toHaveValue('Rosa');
   await expect(reference).toBeDisabled();
+  await expect(generalNote).toHaveValue('Empacar en dos bolsas');
+  await expect(generalNote).toBeDisabled();
   await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
   await page.getByRole('button', { name: 'Reintentar envío' }).click();
   await expect(page.getByRole('heading', { name: 'Despacho', exact: true })).toBeVisible();
   await expect(page.getByRole('article', { name: /Rosa/ })).toBeVisible();
+  await expect(page.getByText('Empacar en dos bolsas')).toBeVisible();
   expect(state.submissions).toHaveLength(2);
   expect(state.submissions[1]).toEqual(state.submissions[0]);
   expect(state.submissions[0].p_pickup_reference).toBe('Rosa');
+  expect(state.submissions[0].p_note).toBe('Empacar en dos bolsas');
+  expect(state.submissions[0].p_items[0].note).toBeUndefined();
   expect(state.orders).toHaveLength(1);
 });
 
@@ -337,6 +388,26 @@ test('una visita liberada conserva los platos del borrador y exige volver a eleg
   await expect(tableSelector.getByRole('button', { pressed: true })).toHaveCount(0);
   await expect(tableSelector).toBeFocused();
   await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
+});
+
+test('un borrador anterior reúne indicaciones y conserva platos y nota si se agota el stock', async ({ page }) => {
+  await page.addInitScript(({ userId, tableId, dishId }) => {
+    const key = `kds:draft:${userId}:table`;
+    if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify({
+      table: tableId, lines: [{ id: 'old-line', dishId, quantity: 1, name: 'Hamburguesa', note: 'Empacar sin cebolla' }],
+    }));
+  }, { userId, tableId, dishId });
+  const state = await mockBackend(page, { submission: 'stock', stock: 1 });
+  await page.getByRole('button', { name: 'Nueva comanda' }).click();
+  const note = page.getByLabel(/Nota de la comanda/);
+  await expect(note).toHaveValue('Hamburguesa: Empacar sin cebolla');
+  await expect(page.locator('textarea:visible')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Enviar comanda', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Stock insuficiente para Hamburguesa. Disponibles: 0');
+  await expect(note).toBeEnabled();
+  await expect(note).toHaveValue('Hamburguesa: Empacar sin cebolla');
+  await expect(page.locator('.draft-total')).toContainText('1 plato seleccionado');
+  expect(state.submissions[0].p_items[0]).toEqual({ dish_id: dishId, quantity: 1 });
 });
 
 test('un nuevo consumo abre otra visita después del cobro', async ({ page }) => {
@@ -421,7 +492,7 @@ test('Nina avisa al mesero cuando una comanda queda lista y respeta el silencio'
     };
   });
   const state = await mockBackend(page, { orders: [orderRow(firstOrderId, 'En preparación')] });
-  await expect(page).toHaveTitle('Nina');
+  await expect(page).toHaveTitle('Nina KDS');
   await page.getByRole('button', { name: 'Despacho', exact: true }).click();
   const ticket = page.getByRole('article', { name: /Comanda 88888888/ });
   await expect(ticket.getByText('En preparación', { exact: true })).toBeVisible();
@@ -437,4 +508,76 @@ test('Nina avisa al mesero cuando una comanda queda lista y respeta el silencio'
   Object.assign(state.orders[0], { status: 'Lista', version: 4 });
   await expect(ticket.getByText('Listo para servir')).toBeVisible();
   expect(await page.evaluate(() => window.playedBells)).toBe(1);
+});
+
+test('cocina identifica una demora, la retira al quedar lista y la vuelve a mostrar al reabrir', async ({ page }) => {
+  await mockBackend(page, { role: 'kitchen', orders: [
+    orderRow(firstOrderId, 'En preparación', { createdAt: new Date(Date.now() - 3601000).toISOString() }),
+  ] });
+  const ticket = page.getByRole('article', { name: /Comanda 88888888/ });
+  await expect(ticket.getByText('Demorada')).toBeVisible();
+  await expect(ticket.getByText(/60m \d{2}s/)).toBeVisible();
+  await expect(page.getByText('Online', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Espera promedio')).toBeVisible();
+  await ticket.getByRole('button', { name: 'Marcar comanda lista' }).click();
+  await expect(ticket.getByText('Demorada')).toHaveCount(0);
+  await ticket.getByRole('button', { name: 'Volver a preparación' }).click();
+  await expect(ticket.getByText('Demorada')).toBeVisible();
+});
+
+test('el mesero cobra antes de entregar y confirma un cobro posterior cuya respuesta se pierde', async ({ page }) => {
+  await page.clock.install();
+  const state = await mockBackend(page, { pickupPayment: 'lost', orders: [
+    orderRow(firstOrderId, 'Pendiente', { reference: 'Rosa' }),
+    orderRow(secondOrderId, 'Lista', { reference: 'Alex' }),
+  ] });
+  await expect(page.getByRole('navigation').getByText('Comanda', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Despacho', exact: true }).click();
+  const rosa = page.getByRole('article', { name: /Rosa/ });
+  await expect(rosa.getByRole('button', { name: 'Cancelar comanda' })).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await rosa.getByRole('button', { name: /Registrar pago/ }).click();
+  await expect(rosa.getByText('Pago registrado', { exact: true })).toBeVisible();
+  await expect(rosa.getByRole('button', { name: 'Cancelar comanda' })).toHaveCount(0);
+  const alex = page.getByRole('article', { name: /Alex/ });
+  page.once('dialog', dialog => dialog.accept());
+  await alex.getByRole('button', { name: /Confirmar retiro/ }).click();
+  const unpaid = page.getByRole('region', { name: 'Por cobrar (1)' });
+  await expect(unpaid.getByRole('article', { name: /Alex/ })).toBeVisible();
+  const stoppedTime = unpaid.locator('time');
+  const elapsedAtDelivery = await stoppedTime.innerText();
+  await page.clock.fastForward(2000);
+  await expect(stoppedTime).toHaveText(elapsedAtDelivery);
+  page.once('dialog', dialog => dialog.accept());
+  await unpaid.getByRole('button', { name: /Registrar pago/ }).click();
+  await expect(page.getByText('Pago del retiro registrado.')).toBeVisible();
+  await expect(unpaid).toHaveCount(0);
+  expect(state.pickupPayments).toEqual([firstOrderId, secondOrderId]);
+});
+
+test('administración configura stock y consulta el detalle de ventas por rango', async ({ page }) => {
+  const state = await mockBackend(page, { role: 'admin' });
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click();
+  await page.getByRole('button', { name: 'Editar menú', exact: true }).click();
+  await page.getByRole('button', { name: 'Editar Hamburguesa', exact: true }).click();
+  const stock = page.getByRole('textbox', { name: 'Stock disponible de Hamburguesa' });
+  await expect(stock).toHaveAttribute('placeholder', 'Sin control de stock');
+  await stock.fill('0');
+  await page.getByRole('textbox', { name: 'Motivo del ajuste de Hamburguesa' }).fill('Conteo de cierre');
+  await page.getByRole('button', { name: 'Guardar stock de Hamburguesa' }).click();
+  await expect(page.getByText('Agotado · 0 unidades')).toBeVisible();
+  expect(state.stockChanges).toEqual([{
+    p_dish_id: dishId, p_quantity: 0, p_expected_version: 0, p_reason: 'Conteo de cierre',
+  }]);
+  await page.getByRole('button', { name: 'Ajustes', exact: true }).click();
+  await page.getByRole('button', { name: 'Ventas', exact: true }).click();
+  await expect(page.getByText('Total cobrado')).toBeVisible();
+  expect(state.salesFilters[0].p_from).toBe(state.salesFilters[0].p_to);
+  await page.getByLabel('Desde').fill('2026-11-23');
+  await page.getByLabel('Hasta').fill('2026-11-24');
+  await page.getByRole('button', { name: 'Consultar' }).click();
+  await expect.poll(() => state.salesFilters.at(-1)).toEqual({ p_from: '2026-11-23', p_to: '2026-11-24', p_offset: 0 });
+  await expect(page.getByText('25m 15s')).toBeVisible();
+  await page.getByText('Rosa · Para llevar').click();
+  await expect(page.getByText('3 × Hamburguesa')).toBeVisible();
 });

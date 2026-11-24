@@ -156,13 +156,11 @@ summary { color: var(--brand-dark); cursor: pointer; font-weight: 700; }
 .dispatch-actions { display: flex; align-items: center; gap: 6px; }
 .waiting-order { flex: 1; padding: 8px 5px; border: 1px solid var(--light-line); border-radius: 8px; background: var(--canvas); font-size: 11px; text-align: center; }
 .dispatch-actions button { flex: none; font-size: 10px; }
-.kitchen-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; text-align: center; }
+.kitchen-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 8px; text-align: center; }
 .kitchen-summary > div { padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--canvas); color: var(--slate); }
 .kitchen-summary > div:first-child { color: #92400e; background: #fffbeb; border-color: #fef3c7; }
-.kitchen-summary > div:last-child { color: #047857; background: #ecfdf5; border-color: #d1fae5; }
 .kitchen-summary span { display: block; font-size: 10px; font-weight: 600; text-transform: uppercase; }
 .kitchen-summary strong { display: block; font: 700 14px/1.5 var(--font-data); }
-.kitchen-summary .kitchen-online { font: 700 12px/1.75 var(--font-ui); }
 
 .draft-screen { min-height: 100%; display: flex; flex-direction: column; }
 .draft-layout, .draft-catalog { display: flex; flex-direction: column; flex: 1; }
@@ -257,7 +255,7 @@ summary { color: var(--brand-dark); cursor: pointer; font-weight: 700; }
 .product-list .counter { padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: #f1f5f9; }
 .admin-heading { padding-bottom: 0; border-bottom: 1px solid var(--line); }
 .admin-nav { padding: 0; border: 0; }
-.admin-nav button { flex: 1 0 50%; }
+.admin-nav button { flex: 1 1 33%; }
 .admin-menu-products { grid-row: 1; }
 .admin-menu-products > h2 { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
 .admin-create-table { margin: 0 14px 14px; }
@@ -271,3 +269,27 @@ summary { color: var(--brand-dark); cursor: pointer; font-weight: 700; }
 .app-header .header-bell[aria-pressed=false] { color: #94a3b8; }
 .app-header .header-bell[aria-pressed=true] { color: var(--brand-dark); background: var(--brand-soft); border-color: var(--brand-line); }
 .kitchen-summary { margin-bottom: 0; }
+.order-badges { display: grid; justify-items: end; gap: 4px; flex: none; }
+.order-badges .badge { max-width: none; }
+.order-delayed { border-color: #fb7185; }
+.delay-badge { background: #fff1f2; color: #9f1239; border-color: #fecdd3; }
+.order-note { margin: 0 0 8px; padding: 7px 9px; background: #fffbeb; color: #78350f; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.order-note strong { display: block; }
+.draft-order-note { margin-bottom: 8px; }
+.draft-order-note textarea { max-height: 90px; }
+.dish-stock { display: block; color: #475569; font-size: 10px; }
+.stock-editor { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: end; gap: 8px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.stock-editor > p { grid-column: 1 / -1; }
+.stock-editor > button { justify-self: start; }
+.pickup-paid { margin-top: 6px; color: #047857; font-weight: 600; }
+.order-actions .pickup-pay { margin-top: 6px; }
+.sales-view { display: grid; gap: 10px; padding: 14px; }
+.sales-filter, .sales-metrics, .sales-preparation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.sales-metrics dd, .sales-preparation dd { font-size: 15px; font-weight: 700; color: var(--brand); font-variant-numeric: tabular-nums; }
+.sales-block h2 { margin-bottom: 6px; }
+.sales-preparation { margin-bottom: 8px; }
+.sales-list { list-style: none; margin: 0; padding: 0; }
+.sales-list li, .sales-receipt summary, .sales-pagination { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 5px 0; }
+.sales-list li + li, .sales-receipt + .sales-receipt { border-top: 1px solid var(--line); }
+.sales-list small, .sales-receipt small { display: block; color: var(--muted); font-weight: 400; }
+.sales-receipt .sales-list { padding: 0 8px; background: var(--canvas); border-radius: 8px; }

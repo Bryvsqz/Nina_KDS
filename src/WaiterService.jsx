@@ -14,7 +14,7 @@ import { estimateTotal, formatMoney } from './money.js';
 const tableStatuses = { free: 'Libre', pending: 'Pendiente', ready: 'Por servir', attended: 'Atendida' };
 const tableRoute = /^(?:dispatch|table):([0-9a-f-]{36})$/i;
 const isWaiterRoute = value => ['tables', 'draft', 'dispatch', 'service', 'pickup'].includes(value) || tableRoute.test(value);
-const isAdminRoute = value => isWaiterRoute(value) || ['kitchen', 'settings', 'menu'].includes(value) || /^service:table:[0-9a-f-]{36}$/i.test(value);
+const isAdminRoute = value => isWaiterRoute(value) || ['kitchen', 'settings', 'menu', 'sales'].includes(value) || /^service:table:[0-9a-f-]{36}$/i.test(value);
 
 function filterOrders(orders, filter) {
   if (filter === 'all') return orders;
@@ -86,7 +86,7 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
   const [accountDialog, setAccountDialog] = useState(null);
   const [showDispatchTools, setShowDispatchTools] = useState(false);
   const selectedId = route.replace(/^service:/, '').match(tableRoute)?.[1];
-  const view = route === 'service' ? 'tables' : ['tables', 'draft', 'kitchen', 'settings', 'menu'].includes(route) ? route : 'dispatch';
+  const view = route === 'service' ? 'tables' : ['tables', 'draft', 'kitchen', 'settings', 'menu', 'sales'].includes(route) ? route : 'dispatch';
   const filter = selectedId ?? (route === 'pickup' ? 'pickup' : 'all');
   const activeView = useRef(view);
   const { tables, connection: tableConnection, refresh } = useTables(supabase);
@@ -97,7 +97,8 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
   const selected = tables?.find(table => table.id === selectedId);
   const activeOrders = ordersForDispatch(orders) ?? [];
   const visibleOrders = filterOrders(activeOrders, filter);
-  const completedOrders = orders?.filter(order => order.status === 'Entregada') ?? [];
+  const completedOrders = orders?.filter(order => order.status === 'Entregada' && order.type === 'table') ?? [];
+  const unpaidPickups = selectedId ? [] : orders?.filter(order => order.type === 'pickup' && order.status === 'Entregada' && order.tracksPayment && !order.pickupPaidAt) ?? [];
   const visibleCompleted = filterOrders(completedOrders, filter);
   const readyCount = countReadyOrders(activeOrders);
   const visibleReadyCount = countReadyOrders(visibleOrders);
@@ -131,6 +132,19 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
     if (await transition(order, action, { successMessage })) refreshTables();
   }
 
+  function pickupPayment(order) {
+    if (!order.tracksPayment || order.type !== 'pickup') return null;
+    if (order.pickupPaidAt) return <p className="pickup-paid">Pago registrado</p>;
+    const total = estimateTotal(order.items, [], true);
+    if (total === null) return <p className="help-text">El pedido tiene productos sin precio registrado.</p>;
+    const busy = isActionBusy(order.id, 'pay_pickup');
+    return <button className="secondary pickup-pay" disabled={disabled} aria-busy={busy} onClick={() => {
+      if (window.confirm(`¿Registrar ${formatMoney(total)} para ${order.pickupReference}?`)) {
+        applyTransition(order, 'pay_pickup', 'Pago del retiro registrado.');
+      }
+    }}>{busy ? 'Registrando…' : `Registrar pago · ${formatMoney(total)}`}</button>;
+  }
+
   function dispatchActions(order) {
     const isPickup = order.type === 'pickup';
     if (order.status === 'Lista') {
@@ -145,7 +159,7 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
     if (!['Pendiente', 'En preparación'].includes(order.status)) return null;
     return <div className="dispatch-actions">
       <p className="waiting-order"><Icon name="clock-rotate-left" /> Esperando finalización de cocina</p>
-      {order.submittedBy === userId && <button className="secondary" disabled={disabled}
+      {order.submittedBy === userId && !order.pickupPaidAt && <button className="secondary" disabled={disabled}
         aria-busy={isActionBusy(order.id, 'cancel')} onClick={() => {
           if (window.confirm(`¿Cancelar la comanda #${order.id.slice(0, 8)} de ${orderDestination(order)}?`)) {
             applyTransition(order, 'cancel', 'Comanda cancelada.');
@@ -156,15 +170,15 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
 
   return <>
     <nav className={admin ? 'waiter-nav admin-bottom-nav' : 'waiter-nav'} aria-label={admin ? 'Vista de administración' : 'Vista de mesero'}>
-      <button className="waiter-nav-item" aria-label="Mesas" title="Mesas" aria-pressed={view === 'tables'} onClick={() => navigate('tables')}><Icon name="table-cells" /></button>
-      {admin && <button className="waiter-nav-item" aria-label="Cocina" title="Cocina" aria-pressed={view === 'kitchen'} onClick={() => navigate('kitchen')}><Icon name="fire" /></button>}
+      <button className="waiter-nav-item" aria-pressed={view === 'tables'} onClick={() => navigate('tables')}><Icon name="table-cells" /><span>Mesas</span></button>
+      {admin && <button className="waiter-nav-item" aria-pressed={view === 'kitchen'} onClick={() => navigate('kitchen')}><Icon name="fire" /><span>Cocina</span></button>}
       <button className="waiter-nav-item waiter-nav-new" aria-label="Nueva comanda" title="Nueva comanda" aria-pressed={view === 'draft'} onClick={() => navigate('draft')}>
-        <span className="waiter-nav-plus"><Icon name="plus" /></span>
+        <span className="waiter-nav-plus"><Icon name="plus" /></span><span>Comanda</span>
       </button>
       <button className="waiter-nav-item" aria-pressed={view === 'dispatch'} aria-label="Despacho" title="Despacho" onClick={() => navigate('dispatch')}>
-        <span className="nav-dispatch-icon"><Icon name="bell-concierge" />{readyCount > 0 && <span className="waiter-nav-count" aria-hidden="true">{readyCount}</span>}</span>
+        <span className="nav-dispatch-icon"><Icon name="bell-concierge" />{readyCount > 0 && <span className="waiter-nav-count" aria-hidden="true">{readyCount}</span>}</span><span>Despacho</span>
       </button>
-      {admin && <button className="waiter-nav-item" aria-label="Ajustes" title="Ajustes" aria-pressed={view === 'settings' || view === 'menu'} onClick={() => navigate('settings')}><Icon name="sliders" /></button>}
+      {admin && <button className="waiter-nav-item" aria-pressed={['settings', 'menu', 'sales'].includes(view)} onClick={() => navigate('settings')}><Icon name="sliders" /><span>Ajustes</span></button>}
     </nav>
     <div className="draft-screen" hidden={view !== 'draft'}>
       <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={draftConfirmed} />
@@ -182,7 +196,7 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
         <div className="dispatch-tools-heading">{orders && <span className="count-pill" aria-live="polite">{visibleOrders.length} {visibleOrders.length === 1 ? 'comanda' : 'comandas'}</span>}
           <button className="secondary dispatch-tools-button" type="button" aria-label="Opciones de despacho" title="Opciones de despacho" onClick={() => setShowDispatchTools(value => !value)} aria-expanded={showDispatchTools}><Icon name="filter" /></button>
         </div></div>
-        <p>Control de platos para entrega en salón</p>
+        <p>Entregas en salón y pedidos para llevar</p>
       </div>
       {selected && <div className="dispatch-banner"><span>● &nbsp; Mostrando comandas de <strong>{selected.name}</strong></span>
         <button className="secondary" onClick={() => navigate('dispatch')}>Ver todo</button></div>}
@@ -216,8 +230,12 @@ export default function WaiterService({ supabase, orderGateway, userId, admin = 
       {!orders && connection === 'loading' && <LoadingStatus>Cargando comandas…</LoadingStatus>}
       {visibleOrders.length === 0 && connection === 'current' && <p className="card empty">No hay comandas activas.</p>}
       <div className="queue dispatch-queue">
-        {visibleOrders.map(order => <OrderCard order={order} now={now} key={order.id}>{dispatchActions(order)}</OrderCard>)}
+        {visibleOrders.map(order => <OrderCard order={order} now={now} key={order.id}>{dispatchActions(order)}{pickupPayment(order)}</OrderCard>)}
       </div>
+      {unpaidPickups.length > 0 && <section className="ready-orders" aria-labelledby="unpaid-pickups">
+        <h2 id="unpaid-pickups">Por cobrar ({unpaidPickups.length})</h2>
+        <div className="queue">{unpaidPickups.map(order => <OrderCard order={order} now={now} key={order.id}>{pickupPayment(order)}</OrderCard>)}</div>
+      </section>}
       {visibleCompleted.length > 0 && <details className="ready-orders dispatch-history">
         <summary>Entregas ({visibleCompleted.length})</summary>
         <div className="queue dispatch-queue">{visibleCompleted.map(order =>

@@ -8,7 +8,52 @@ import Icon from './Icon.jsx';
 const priceChanged = (draft, saved) => priceToCents(draft) !== priceToCents(saved)
   || (priceToCents(draft) === null && String(draft).trim() !== String(saved ?? '').trim());
 
-function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
+function StockEditor({ dish, adjustStock, onDirtyChange }) {
+  const [draft, setDraft] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const quantity = draft?.quantity ?? String(dish.stock_quantity ?? '');
+  const dirty = draft !== null && (quantity !== String(dish.stock_quantity ?? '') || Boolean(draft.reason));
+  const valid = quantity === '' || (/^\d+$/.test(quantity) && Number(quantity) <= 2147483647);
+
+  useEffect(() => { onDirtyChange(`stock:${dish.id}`, dirty); }, [dish.id, dirty, onDirtyChange]);
+
+  function change(next) {
+    setNotice(null);
+    setDraft({ quantity, reason: '', version: dish.stock_version, ...draft, ...next });
+  }
+
+  return <form className="stock-editor" onSubmit={async event => {
+    event.preventDefault();
+    if (pending.current || !draft || !valid || !draft.reason.trim()) return;
+    pending.current = true;
+    setSaving(true);
+    setNotice(null);
+    try {
+      const result = await adjustStock(dish.id, quantity === '' ? null : Number(quantity), draft.version, draft.reason.trim());
+      setNotice(result);
+      if (result.ok || result.stale) setDraft(null);
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }}>
+    <label>Stock disponible
+      <input value={quantity} inputMode="numeric" placeholder="Sin control de stock" aria-invalid={!valid}
+        aria-label={`Stock disponible de ${dish.name}`} disabled={saving} onChange={event => change({ quantity: event.target.value })} />
+    </label>
+    <label>Motivo del ajuste
+      <input value={draft?.reason ?? ''} required maxLength={200} aria-label={`Motivo del ajuste de ${dish.name}`}
+        disabled={saving} onChange={event => change({ reason: event.target.value })} />
+    </label>
+    <p className="help-text">Deja la cantidad vacía para desactivar el control. Cero unidades figura como agotado.</p>
+    <button disabled={saving || !dirty || !valid || !draft?.reason.trim()} aria-busy={saving} aria-label={`Guardar stock de ${dish.name}`}>Guardar stock</button>
+    {notice && <p className={notice.ok ? 'row-feedback success' : 'row-feedback field-error'} role={notice.ok ? 'status' : 'alert'}>{notice.message}</p>}
+  </form>;
+}
+
+function DishRow({ dish, save, adjustStock, busy, busyItem, onDirtyChange }) {
   const [name, setName] = useState(dish.name);
   const [available, setAvailable] = useState(dish.available);
   const [category, setCategory] = useState(dish.category);
@@ -30,7 +75,8 @@ function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
   return <article className="admin-dish">
     <div className="admin-dish-head">
       <button type="button" className="dish-info admin-dish-toggle" aria-label={`Editar ${dish.name}`} aria-expanded={editing} onClick={() => setEditing(value => !value)}>
-        <DishThumbnail name={dish.name} /><span><strong>{dish.name}</strong><span className="dish-price">{dish.category} · {formatMoney(dish.price)}</span></span><Icon name="pen" />
+        <DishThumbnail name={dish.name} /><span><strong>{dish.name}</strong><span className="dish-price">{dish.category} · {formatMoney(dish.price)}</span>
+          <span className="dish-stock">{dish.stock_quantity == null ? 'Sin control de stock' : dish.stock_quantity === 0 ? 'Agotado · 0 unidades' : `${dish.stock_quantity} unidades disponibles`}</span></span><Icon name="pen" />
       </button>
       <input type="checkbox" role="switch" className="stock-switch" checked={available} aria-label={`Disponibilidad de ${dish.name}`} onChange={event => {
         setAvailable(event.target.checked);
@@ -78,7 +124,9 @@ function DishRow({ dish, save, busy, busyItem, onDirtyChange }) {
       {busyItem === dish.id ? 'Guardando…' : 'Guardar'}
     </button>
     {notice && <p className={notice.ok ? 'row-feedback success' : 'row-feedback field-error'} role={notice.ok ? 'status' : 'alert'}>{notice.message}</p>}
-  </form></article>;
+  </form>
+  <div hidden={!editing}><StockEditor dish={dish} adjustStock={adjustStock} onDirtyChange={onDirtyChange} /></div>
+  </article>;
 }
 
 export default function MenuManager({ supabase, active = true, onUnsavedChange }) {
@@ -107,7 +155,7 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   }, [hasUnsavedChanges]);
 
   const refresh = useCallback(async () => {
-    const { data, error } = await supabase.from('dishes').select('id,name,available,category,price').order('name').abortSignal(AbortSignal.timeout(8000));
+    const { data, error } = await supabase.from('dishes').select('id,name,available,category,price,stock_quantity,stock_version').order('name').abortSignal(AbortSignal.timeout(8000));
     if (error) {
       setNotice({ warning: true, text: 'No se pudo actualizar el menú. Revisa la conexión.' });
       return false;
@@ -117,6 +165,24 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
   }, [supabase]);
 
   useEffect(() => { if (active) refresh(); }, [active, refresh]);
+
+  async function adjustStock(id, quantity, version, reason) {
+    try {
+      const { error } = await supabase.rpc('adjust_dish_stock', {
+        p_dish_id: id, p_quantity: quantity, p_expected_version: version, p_reason: reason,
+      }).abortSignal(AbortSignal.timeout(8000));
+      if (error) {
+        const stale = error.code === 'KD003';
+        if (stale) await refresh();
+        return { ok: false, stale, message: ['KD001', 'KD003', '42501'].includes(error.code)
+          ? error.message : 'No se confirmó el ajuste. Consulta el stock antes de volver a guardarlo.' };
+      }
+      await refresh();
+      return { ok: true, message: 'Stock actualizado.' };
+    } catch {
+      return { ok: false, message: 'No se confirmó el ajuste. Consulta el stock antes de volver a guardarlo.' };
+    }
+  }
 
   async function save(id, dishName, available, dishCategory, dishPrice) {
     const cents = priceToCents(dishPrice);
@@ -174,7 +240,7 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
         <h2>Productos del menú</h2>
         {!dishes && <LoadingStatus>Cargando menú…</LoadingStatus>}
         {dishes?.length === 0 && <p>No hay productos registrados.</p>}
-        {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy}
+        {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} adjustStock={adjustStock} busy={busy}
           busyItem={busyItem} onDirtyChange={onDirtyChange} />)}
       </section>
     </div>

@@ -4,6 +4,7 @@ import LoadingStatus from './LoadingStatus.jsx';
 import OrderCard, { orderDestination, useOrderClock } from './OrderCard.jsx';
 import { ordersForKitchen } from './orderViews.js';
 import Icon from './Icon.jsx';
+import { elapsedSeconds, formatElapsed } from './orderPresentation.js';
 
 const actions = {
   start: { label: 'Iniciar preparación', busy: 'Iniciando…', message: 'Preparación iniciada.' },
@@ -38,8 +39,7 @@ export default function Kitchen({ orderGateway }) {
     <div className="heading kitchen-heading"><h1 className="sr-only">Cola de cocina</h1>
       <div className="kitchen-summary">
         <div><span>En marcha</span><strong>{queue?.length ?? 0}</strong></div>
-        <div><span>Promedio</span><strong>{queue?.length ? `${Math.max(0, Math.round(queue.reduce((sum, order) => sum + now - Date.parse(order.createdAt), 0) / queue.length / 60000))}m` : '—'}</strong></div>
-        <div><span>Cocina</span><strong className="kitchen-online">{connection === 'current' ? '● Online' : connection === 'loading' ? 'Conectando' : 'Sin conexión'}</strong></div>
+        <div><span>Espera promedio</span><strong>{queue?.length ? formatElapsed(Math.round(queue.reduce((sum, order) => sum + elapsedSeconds(order.createdAt, now), 0) / queue.length)) : '—'}</strong></div>
       </div>
     </div>
     <div className="kitchen-body">
@@ -51,6 +51,7 @@ export default function Kitchen({ orderGateway }) {
     {cancelled?.length > 0 && <div role="status">
       {cancelled.map(order => <p className="notice warning" key={order.id}>
         Comanda cancelada · {orderDestination(order)} · #{order.id.slice(0, 8)}
+        {order.cancelledAt && <> · {formatElapsed(elapsedSeconds(order.createdAt, Date.parse(order.cancelledAt)))}</>}
       </p>)}
     </div>}
     {!orders && connection === 'loading' && <LoadingStatus>Cargando comandas…</LoadingStatus>}

@@ -5,6 +5,7 @@ import Kitchen from './Kitchen.jsx';
 import WaiterService from './WaiterService.jsx';
 import TableManager from './TableManager.jsx';
 import MenuManager from './MenuManager.jsx';
+import Sales from './Sales.jsx';
 import LoadingStatus from './LoadingStatus.jsx';
 import { createOrderGateway } from './orderGateway.js';
 import Icon from './Icon.jsx';
@@ -26,7 +27,7 @@ function Brand({ role }) {
   return <div className="brand">
     <span className="brand-mark"><Icon name="utensils" /></span>
     <div className="brand-content">
-      <strong>Nina</strong>
+      <strong>Nina KDS</strong>
       <span className={`brand-role ${role ?? 'login-role'}`}>{roleLabels[role] ?? 'Ingreso'}</span>
     </div>
   </div>;
@@ -58,7 +59,7 @@ function Login() {
     <section className="login" aria-labelledby="login-title">
       <div className="login-intro"><span className="brand-mark"><Icon name="utensils" /></span>
         <h1 id="login-title">Acceso al Sistema</h1>
-        <p>Nina</p>
+        <p>Nina KDS</p>
       </div>
       <form onSubmit={login}>
         <label htmlFor="login-email">Correo electrónico</label>
@@ -72,20 +73,22 @@ function Login() {
         {message && <p className="field-error" role="alert">{message}</p>}
         <button className="login-submit" aria-label="Ingresar" disabled={busy} aria-busy={busy}><Icon name="right-to-bracket" /> {busy ? 'Ingresando…' : 'Ingresar al Sistema'}</button>
       </form>
-      <footer><Icon name="shield-halved" /> Nina</footer>
+      <footer><Icon name="shield-halved" /> Nina KDS</footer>
     </section>
   </main></>;
 }
 
 function AdminSettings({ view, navigate, onUnsavedMenuChange }) {
-  return <div hidden={view !== 'settings' && view !== 'menu'}>
+  return <div hidden={!['settings', 'menu', 'sales'].includes(view)}>
     <div className="admin-heading"><strong>Panel de Administración</strong>
       <nav className="admin-nav" aria-label="Ajustes">
         <button aria-label="Editar menú" aria-pressed={view === 'menu'} onClick={() => navigate('menu')}>Carta &amp; Stock</button>
         <button aria-label="Administrar mesas" aria-pressed={view === 'settings'} onClick={() => navigate('settings')}>Mesas</button>
+        <button aria-pressed={view === 'sales'} onClick={() => navigate('sales')}>Ventas</button>
       </nav>
     </div>
     {view === 'settings' && <TableManager supabase={supabase} />}
+    {view === 'sales' && <Sales supabase={supabase} />}
     <div hidden={view !== 'menu'}>
       <MenuManager supabase={supabase} active={view === 'menu'} onUnsavedChange={onUnsavedMenuChange} />
     </div>

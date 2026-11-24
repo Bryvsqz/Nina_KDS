@@ -71,17 +71,21 @@ export default function useServiceOrders(gateway, view, enabled = true) {
     try {
       await gateway.transition(order, action);
       confirmed = true;
-      if (successMessage) setActionMessage({ message: successMessage, warning: false });
     } catch (error) {
-      const message = ['KD001', 'KD002', '42501'].includes(error.code)
+      const rejected = ['KD001', 'KD002', '42501'].includes(error.code);
+      if (!rejected && action === 'pay_pickup') {
+        confirmed = Boolean(await gateway.findPickupPayment(order.id).catch(() => null));
+      }
+      const message = rejected
         ? error.message
         : 'No se confirmó el cambio. Revisa el estado actualizado de la comanda antes de repetirlo.';
-      setActionMessage({ message, warning: true });
+      if (!confirmed) setActionMessage({ message, warning: true });
     } finally {
       await refreshQueue.current?.();
       actionInFlight.current = false;
       setBusyAction(null);
     }
+    if (confirmed && successMessage) setActionMessage({ message: successMessage, warning: false });
     return confirmed;
   }
 

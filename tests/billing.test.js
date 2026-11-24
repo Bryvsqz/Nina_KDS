@@ -421,3 +421,120 @@ test('migración y ciclo de comandas completas con autorización de PostgreSQL',
     assert.equal((await rpc('get_service_tables')).find(entry => entry.id === id).zone, null);
   });
 });
+
+test('stock, notas, retiros y ventas de Nina KDS', async t => {
+  const { db, as, rpc, rejects, owner, table, dish, account, save, migrateOrders } = await setupDatabase(t);
+  await migrateOrders();
+  await migrateOrders('20261124000000_nina_servicio_admin.sql');
+  await save('13.50');
+  const items = quantity => JSON.stringify([{ dish_id: dish, quantity }]);
+  const oldPickup = await rpc('submit_pickup_order', [randomUUID(), 'Histórico', items(1)], 'admin');
+  const move = (order, action, version, actor = 'waiter') => rpc('transition_order', [order, action, version], actor);
+  const prepare = async order => {
+    await move(order, 'start', 0, 'kitchen');
+    await move(order, 'ready', 1, 'kitchen');
+  };
+  await prepare(oldPickup);
+  await move(oldPickup, 'deliver', 2);
+  await migrateOrders('20261125000000_nina_stock_ventas.sql');
+
+  const product = async () => (await owner('select stock_quantity,stock_version from public.dishes where id=$1', [dish])).rows[0];
+  const adjust = async (quantity, actor = 'admin') => rpc('adjust_dish_stock',
+    [dish, quantity, (await product()).stock_version, 'Conteo físico'], actor);
+  const pickup = (reference, quantity = 1) => rpc('submit_pickup_order', [randomUUID(), reference, items(quantity), null]);
+  const payPickup = (id, actor = 'waiter') => rpc('register_pickup_payment', [id], actor);
+  const report = (start, end = start, actor = 'admin') => rpc('sales_report', [start, end, 0], actor);
+  let pickupPaidBefore, pickupPaidAfter, paidTable;
+
+  await t.test('descuenta una vez, agrega cantidades por producto y repone solo antes de preparar', async () => {
+    assert.equal((await product()).stock_quantity, null);
+    await rejects(adjust(1, 'waiter'));
+    await adjust(2);
+    const request = randomUUID();
+    const duplicatedLines = JSON.stringify([{ dish_id: dish, quantity: 1 }, { dish_id: dish, quantity: 1 }]);
+    const args = [request, 'Reserva', duplicatedLines, 'Frágil'];
+    const first = await rpc('submit_pickup_order', args);
+    assert.equal(await rpc('submit_pickup_order', args), first);
+    assert.equal((await product()).stock_quantity, 0);
+    await rejects(pickup('Sin stock'), /Hamburguesa.*Disponibles: 0/);
+    assert.equal((await owner("select count(*)::int as n from public.orders where pickup_reference = 'Sin stock'")).rows[0].n, 0);
+    await move(first, 'cancel', 0);
+    await move(first, 'cancel', 0);
+    assert.equal((await product()).stock_quantity, 2);
+    const inKitchen = await pickup('Cocina');
+    await move(inKitchen, 'start', 0, 'kitchen');
+    await move(inKitchen, 'cancel', 1);
+    assert.equal((await product()).stock_quantity, 1);
+    await rejects(rpc('adjust_dish_stock', [dish, 8, 0, 'Intento antiguo'], 'admin'), /El stock cambió/);
+    const audit = await owner('select kind from kds_private.stock_movements order by id');
+    assert.deepEqual(audit.rows.map(row => row.kind), ['adjustment', 'submission', 'cancellation', 'submission']);
+    await adjust(null);
+  });
+
+  await t.test('cobro único antes o después de entregar y acceso a retiros pendientes', async () => {
+    await rejects(payPickup(oldPickup), /no está disponible/);
+    pickupPaidBefore = await pickup('Anticipado');
+    await rejects(payPickup(pickupPaidBefore, 'kitchen'));
+    assert.equal(await rpc('find_pickup_payment', [pickupPaidBefore]), null);
+    const paid = await payPickup(pickupPaidBefore);
+    assert.equal(Number(paid.total), 13.5);
+    await rejects(move(pickupPaidBefore, 'cancel', 0), /ya cobrado/);
+    await prepare(pickupPaidBefore);
+    await move(pickupPaidBefore, 'deliver', 2);
+    assert.deepEqual(await payPickup(pickupPaidBefore, 'otherWaiter'), paid);
+    assert.deepEqual(await rpc('find_pickup_payment', [pickupPaidBefore], 'otherWaiter'), paid);
+    await rejects(rpc('find_pickup_payment', [pickupPaidBefore], 'kitchen'));
+
+    pickupPaidAfter = await pickup('Al retirar');
+    await prepare(pickupPaidAfter);
+    await move(pickupPaidAfter, 'deliver', 2);
+    await as('otherWaiter');
+    assert.equal((await db.query('select id from public.orders where id = $1', [pickupPaidAfter])).rows[0].id, pickupPaidAfter);
+    await payPickup(pickupPaidAfter, 'otherWaiter');
+  });
+
+  await t.test('las notas para empacar conservan una misma cuenta y los precios históricos', async () => {
+    const submit = note => rpc('submit_order', [randomUUID(), table, items(1), null, note]);
+    const mixed = await submit('Empacar una hamburguesa de esta comanda');
+    const packageOnly = await submit('Empacar para llevar');
+    assert.equal((await owner('select note from public.orders where id=$1', [mixed])).rows[0].note,
+      'Empacar una hamburguesa de esta comanda');
+    const sameBill = await owner('select count(distinct bill_id)::int as n from public.orders where id in ($1,$2)', [mixed, packageOnly]);
+    assert.equal(sameBill.rows[0].n, 1);
+    await save('20.00');
+    await prepare(mixed);
+    await move(mixed, 'reopen', 2, 'kitchen');
+    await move(mixed, 'ready', 3, 'kitchen');
+    await move(mixed, 'deliver', 4);
+    await prepare(packageOnly);
+    await move(packageOnly, 'deliver', 2);
+    await owner("update public.orders set created_at = '2026-11-26 06:00:00+00' where id in ($1,$2)", [mixed, packageOnly]);
+    const current = await account();
+    const bill = current.bills[0];
+    paidTable = await rpc('pay_and_release_table', [bill.id, current.visit_id, bill.version]);
+    assert.equal(Number(paidTable.total), 27);
+
+    const freeDish = await rpc('save_menu_item', [null, 'Cortesía', true, 'Especiales', '0.00'], 'admin');
+    const freeOrder = await rpc('submit_pickup_order', [randomUUID(), 'Cortesía', JSON.stringify([{ dish_id: freeDish, quantity: 1 }]), null]);
+    assert.equal(Number((await payPickup(freeOrder)).total), 0);
+
+    await owner("update public.orders set pickup_paid_at = '2026-11-26 04:59:59+00' where id=$1", [pickupPaidBefore]);
+    await owner("update public.orders set pickup_paid_at = '2026-11-26 05:00:00+00' where id in ($1,$2)", [pickupPaidAfter, freeOrder]);
+    await owner("update public.table_bills set paid_at = '2026-11-26 05:00:01+00' where id=$1", [paidTable.id]);
+    await owner("update kds_private.order_transition_events set created_at = case when previous_version = 1 then '2026-11-26 06:25:00+00'::timestamptz else '2026-11-26 06:40:00+00'::timestamptz end where order_id=$1 and action='ready'", [mixed]);
+    await owner("update kds_private.order_transition_events set created_at = '2026-11-26 06:35:00+00' where order_id=$1 and action='ready'", [packageOnly]);
+    // Mantiene el resto del historial fuera de esta cohorte de preparación.
+    await owner("update public.orders set created_at = '2026-10-01 06:00:00+00' where id not in ($1,$2)", [mixed, packageOnly]);
+
+    await rejects(report('2026-11-26', '2026-11-26', 'waiter'));
+    await rejects(report('2026-11-26', '2026-11-26', 'anon'));
+    assert.equal((await report('2026-11-25')).summary.total, 13.5);
+    const sales = await report('2026-11-26');
+    assert.deepEqual(sales.summary, { total: 40.5, count: 3, average_ticket: 20.25, table_total: 27, pickup_total: 13.5 });
+    assert.deepEqual(sales.preparation, { count: 2, average_seconds: 1800, on_time_pct: 50 });
+    assert.equal(sales.top_units[0].units, 3);
+    assert.equal(sales.top_amount[0].total, 40.5);
+    assert.equal(sales.receipts.find(receipt => receipt.channel === 'table').items[0].unit_price, 13.5);
+    assert.equal(sales.days[0].day, '2026-11-26');
+  });
+});
