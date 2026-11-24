@@ -1,178 +1,364 @@
 import { test, expect } from '@playwright/test';
-import { mkdir } from 'node:fs/promises';
 
 const tableId = '11111111-1111-4111-8111-111111111111';
 const visitId = '22222222-2222-4222-8222-222222222222';
 const dishId = '33333333-3333-4333-8333-333333333333';
 const billId = '44444444-4444-4444-8444-444444444444';
 const userId = '55555555-5555-4555-8555-555555555555';
+const secondTableId = '66666666-6666-4666-8666-666666666666';
+const secondBillId = '77777777-7777-4777-8777-777777777777';
+const firstOrderId = '88888888-8888-4888-8888-888888888888';
+const secondOrderId = '99999999-9999-4999-8999-999999999999';
+const thirdOrderId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const secondVisitId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const menuItem = { id: dishId, name: 'Hamburguesa', available: true, category: 'Platos' };
+const activeStatuses = ['Pendiente', 'En preparación', 'Lista'];
 
-async function mockBackend(page, { role = 'waiter', enabled = true, price = '10.50', total = '31.50', hasPending = false, payment = 'success', submission = 'success' } = {}) {
-  const state = {
-    enabled, price, hasPending, total, occupied: true, paid: false, billId, version: 4, paidBills: [],
-    paymentCalls: 0, released: false, savedPrices: [],
+function orderRow(id, status, { table = tableId, note = '', reference = null, quantity = 3 } = {}) {
+  return {
+    id, status, version: 0, created_at: new Date().toISOString(), submitted_by: userId,
+    completed_at: status === 'Entregada' ? new Date().toISOString() : null,
+    cancelled_at: status === 'Cancelada' ? new Date().toISOString() : null,
+    table_id: reference ? null : table, table_name: reference ? null : table === tableId ? 'Mesa 1' : 'Mesa 2',
+    order_type: reference ? 'pickup' : 'table', pickup_reference: reference,
+    bill_id: reference ? null : billId, bill: reference ? null : { status: 'open' },
+    order_items: [{ id: `line-${id}`, dish_name: menuItem.name, quantity, note }],
   };
-  const items = () => [{ id: 'line-1', order_id: 'order-old', dish_name: 'Hamburguesa', quantity: 3,
-    ordered_quantity: 3, unit_price: state.price ?? '10.50', subtotal: state.total, note: '', cancelled: false }];
-  const bill = () => ({ id: state.billId, status: 'open', version: state.version,
-    total: state.total, has_pending: state.hasPending, items: items() });
+}
+
+async function mockBackend(page, {
+  role = 'waiter', enabled = true, price = '10.50', total = '31.50',
+  payment = 'success', submission = 'success', pickup = 'success', orders = [],
+} = {}) {
+  const state = {
+    enabled, price, total, occupied: true, visitId, billId, version: 4, lastReleasedAt: null,
+    paymentCalls: [], paidBills: new Map(), submissions: [], confirmedSubmissions: new Map(),
+    savedPrices: [], transitions: [], orders,
+  };
+  const activeOrdersFor = id => state.orders.filter(order => order.table_id === id && activeStatuses.includes(order.status));
+  const items = () => [{
+    id: 'account-line', order_id: firstOrderId, dish_name: menuItem.name, quantity: 3,
+    ordered_quantity: 3, unit_price: state.price ?? '10.50', subtotal: state.total, note: '', cancelled: false,
+  }];
+  const bill = () => ({
+    id: state.billId, status: 'open', version: state.version, total: state.total,
+    has_pending: activeOrdersFor(tableId).length > 0, items: items(),
+  });
+  const tables = () => {
+    const mainQueue = activeOrdersFor(tableId);
+    const secondQueue = activeOrdersFor(secondTableId);
+    return [{
+      id: tableId, name: 'Mesa 1', zone: 'Salón', capacity: 4,
+      occupied: state.occupied, visit_id: state.occupied ? state.visitId : null,
+      last_released_at: state.lastReleasedAt,
+      service_status: mainQueue.some(order => order.status === 'Lista') ? 'ready'
+        : mainQueue.length > 0 ? 'pending' : state.occupied ? 'attended' : 'free',
+    }, {
+      id: secondTableId, name: 'Mesa 2', occupied: secondQueue.length > 0,
+      service_status: secondQueue.some(order => order.status === 'Lista') ? 'ready' : secondQueue.length ? 'pending' : 'free',
+    }];
+  };
   await page.route('http://127.0.0.1:54321/**', async route => {
     const url = new URL(route.request().url());
     const path = url.pathname;
     const body = route.request().postDataJSON();
     let data;
     if (path.includes('/auth/v1/token')) {
-      const claims = Buffer.from(JSON.stringify({ sub: userId, role: 'authenticated', aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url');
-      data = { access_token: `eyJhbGciOiJIUzI1NiJ9.${claims}.local-test-signature`, refresh_token: 'local-test-refresh', token_type: 'bearer', expires_in: 3600,
-        user: { id: userId, email: 'prueba@example.com', app_metadata: { provider: 'email' }, user_metadata: {}, aud: 'authenticated' } };
+      const claims = Buffer.from(JSON.stringify({
+        sub: userId, role: 'authenticated', aud: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600,
+      })).toString('base64url');
+      data = {
+        access_token: `eyJhbGciOiJIUzI1NiJ9.${claims}.local-test-signature`, refresh_token: 'local-test-refresh',
+        token_type: 'bearer', expires_in: 3600, user: {
+          id: userId, email: 'prueba@example.com', app_metadata: { provider: 'email' }, user_metadata: {},
+        },
+      };
     } else if (path.endsWith('/profiles')) data = [{ role }];
-    else if (path.endsWith('/restaurant_tables')) data = [{ id: tableId, name: 'Mesa 1' }];
-    else if (path.endsWith('/dishes')) data = [{ id: dishId, name: 'Hamburguesa', price: state.price, available: true, category: 'Platos' }];
-    else if (path.endsWith('/orders')) data = [];
-    else if (path.endsWith('/rpc/get_service_tables')) data = [{ id: tableId, name: 'Mesa 1', occupied: state.occupied,
-      visit_id: state.occupied ? visitId : null, billing_enabled: state.enabled, has_open_bill: state.occupied && !state.paid, paid: state.paid, last_released_at: null },
-      { id: '66666666-6666-4666-8666-666666666666', name: 'Mesa 2', occupied: false, paid: false }];
-    else if (path.endsWith('/rpc/get_billing_status')) data = { enabled: state.enabled, unpriced_count: state.price === null ? 1 : 0 };
-    else if (path.endsWith('/rpc/get_table_account')) data = { table_id: tableId, table_name: 'Mesa 1', enabled: state.enabled,
-      visit_id: state.occupied ? visitId : null, total_due: state.paid || !state.occupied ? '0' : state.total,
-      total_paid: String(state.paidBills.reduce((sum, row) => sum + Number(row.total), 0)),
-      bills: state.occupied ? [...state.paidBills, ...(state.paid ? [] : [bill()])] : [] };
-    else if (path.endsWith('/rpc/mark_bill_paid')) {
-      state.paymentCalls += 1;
-      if (payment === 'stale') {
-        state.total = '42.00'; state.version += 1;
-        await route.fulfill({ status: 409, json: { code: 'KD001', message: 'La cuenta cambió. Revisa el detalle actualizado antes de marcarla como pagada' } });
+    else if (path.endsWith('/restaurant_tables') || path.endsWith('/rpc/get_service_tables')) data = tables();
+    else if (path.endsWith('/dishes')) data = [{ ...menuItem, price: state.price }];
+    else if (path.endsWith('/orders')) {
+      const kitchen = role === 'kitchen' || url.searchParams.get('or')?.includes('Cancelada');
+      data = state.orders.filter(order => activeStatuses.includes(order.status)
+        || (kitchen ? order.status === 'Cancelada' : order.order_type === 'table' && order.status === 'Entregada'));
+      if (url.searchParams.get('order_type') === 'eq.pickup') data = data.filter(order => order.order_type === 'pickup');
+    } else if (path.endsWith('/rpc/get_billing_status')) {
+      data = { enabled: state.enabled, unpriced_count: state.price === null ? 1 : 0 };
+    } else if (path.endsWith('/rpc/get_table_account')) {
+      data = {
+        table_id: tableId, table_name: 'Mesa 1', enabled: state.enabled,
+        visit_id: state.occupied ? state.visitId : null, total_due: state.occupied ? state.total : '0',
+        total_paid: '0', bills: state.occupied ? [bill()] : [],
+      };
+    } else if (path.endsWith('/table_bills')) {
+      const id = url.searchParams.get('id')?.slice(3);
+      const receipt = state.paidBills.get(id);
+      data = receipt ? [receipt] : [{ id: state.billId, status: 'open', visit_id: state.visitId, visit: { closed_at: null } }];
+    } else if (path.endsWith('/rpc/pay_and_release_table')) {
+      state.paymentCalls.push(body);
+      const priorPayment = state.paidBills.get(body.p_bill_id);
+      if (payment === 'stale' && !priorPayment) {
+        state.total = '42.00';
+        state.version += 1;
+        await route.fulfill({ status: 409, json: { code: 'KD001', message: 'La cuenta cambió. Revisa el detalle actualizado.' } });
         return;
       }
-      state.paidBills.push({ ...bill(), status: 'paid', paid_at: new Date().toISOString(), paid_by: userId });
-      state.paid = true;
+      const now = new Date().toISOString();
+      data = priorPayment ?? {
+        id: state.billId, status: 'paid', total: state.total, visit_id: state.visitId,
+        paid_at: now, visit: { closed_at: now },
+      };
+      if (!priorPayment) {
+        state.paidBills.set(data.id, data);
+        state.lastReleasedAt = now;
+        state.occupied = false;
+        for (const order of state.orders) {
+          if (order.bill_id === data.id) order.bill.status = 'paid';
+        }
+      }
       if (payment === 'lost') { await route.abort('failed'); return; }
-      data = { id: state.billId, total: state.total };
-    } else if (path.endsWith('/rpc/release_table')) { state.occupied = false; state.released = true; state.paid = false; data = null; }
-    else if (path.endsWith('/rpc/submit_order')) {
-      if (submission === 'stale') {
-        await route.fulfill({ status: 409, json: { code: 'KD002', message: 'La mesa fue liberada desde que la seleccionaste. Vuelve a seleccionar la mesa antes de enviar' } });
+    } else if (path.endsWith('/rpc/transition_order')) {
+      const order = state.orders.find(record => record.id === body.p_order_id);
+      state.transitions.push(body);
+      if (order.version !== body.p_expected_version) {
+        await route.fulfill({ status: 409, json: { code: 'KD001', message: 'La comanda cambió.' } });
         return;
       }
-      state.paid = false; state.hasPending = true; state.total = state.price;
-      state.billId = '77777777-7777-4777-8777-777777777777'; state.version += 1;
-      data = '88888888-8888-4888-8888-888888888888';
+      const next = { start: 'En preparación', ready: 'Lista', reopen: 'En preparación', deliver: 'Entregada', undo_delivery: 'Lista', cancel: 'Cancelada' };
+      order.status = next[body.p_action];
+      order.version += 1;
+      order.completed_at = order.status === 'Entregada' ? new Date().toISOString() : null;
+      order.cancelled_at = order.status === 'Cancelada' ? new Date().toISOString() : null;
+      data = { id: order.id, status: order.status, version: order.version, completed_at: order.completed_at };
+    } else if (path.endsWith('/rpc/submit_order') || path.endsWith('/rpc/submit_pickup_order')) {
+      state.submissions.push(body);
+      const forPickup = path.endsWith('/rpc/submit_pickup_order');
+      if (forPickup && pickup === 'retry' && state.submissions.length === 1) { await route.abort('failed'); return; }
+      if (!forPickup && submission === 'stale') {
+        await route.fulfill({ status: 409, json: {
+          code: 'KD002', message: 'La mesa fue liberada desde que la seleccionaste. Vuelve a seleccionar la mesa antes de enviar',
+        } });
+        return;
+      }
+      const order = orderRow(thirdOrderId, 'Pendiente', {
+        reference: body.p_pickup_reference, note: body.p_items[0].note, quantity: body.p_items[0].quantity,
+      });
+      if (!forPickup) {
+        if (!state.occupied) {
+          state.visitId = secondVisitId;
+          state.billId = secondBillId;
+          state.occupied = true;
+        }
+        state.total = state.price;
+        state.version += 1;
+        order.bill_id = state.billId;
+      }
+      state.orders.push(order);
+      state.confirmedSubmissions.set(body.p_request_id, order.id);
+      data = order.id;
+    } else if (path.endsWith('/rpc/find_submitted_order')) {
+      data = state.confirmedSubmissions.get(body.p_request_id) ?? null;
     } else if (path.endsWith('/rpc/save_menu_item')) {
-      state.savedPrices.push(body.p_price); state.price = body.p_price; data = dishId;
-    } else if (path.endsWith('/rpc/enable_table_billing')) { state.enabled = true; data = null; }
-    else if (path.endsWith('/rpc/find_submitted_order')) data = null;
-    else throw new Error(`Unexpected local test request: ${path}`);
+      state.savedPrices.push(body.p_price);
+      state.price = body.p_price;
+      data = dishId;
+    } else if (path.endsWith('/rpc/enable_table_billing')) {
+      state.enabled = true;
+      data = null;
+    } else throw new Error(`Unexpected local test request: ${path}`);
     await route.fulfill({ json: data });
   });
   await page.goto('/');
   await page.getByLabel('Correo').fill('prueba@example.com');
   await page.getByLabel('Contraseña', { exact: true }).fill('local-test-password');
   await page.getByRole('button', { name: 'Ingresar', exact: true }).click();
-  if (role === 'admin') await page.getByRole('button', { name: 'Mesas', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Mesas', exact: true })).toBeVisible();
+  if (role === 'waiter') await expect(page.getByRole('heading', { name: 'Mesas', exact: true })).toBeVisible();
   return state;
 }
 
-test('móvil: total completo, pago y limpieza son acciones separadas', async ({ page }) => {
+async function openAccount(page) {
+  await page.getByRole('button', { name: 'Cuenta de Mesa 1', exact: true }).click();
+  return page.getByRole('dialog', { name: 'Cuenta de la mesa' });
+}
+
+async function confirmPay(page, dialog, label = 'Cobrar y liberar') {
+  page.once('dialog', confirmation => confirmation.accept());
+  await dialog.getByRole('button', { name: label, exact: true }).click();
+}
+
+test('móvil: diálogo con foco, importe visible y mesa libre al cobrar', async ({ page }) => {
   const state = await mockBackend(page);
-  const markers = page.locator('.tables-grid .table-marker');
-  const first = await markers.nth(0).boundingBox(), second = await markers.nth(1).boundingBox();
-  expect(first.y).toBe(second.y);
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  const account = page.getByRole('region', { name: 'Cuenta de la mesa' });
-  await expect(account.getByText(/31\.50/).first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Liberar mesa' })).toBeDisabled();
+  const opener = page.getByRole('button', { name: 'Cuenta de Mesa 1', exact: true });
+  let dialog = await openAccount(page);
+  await expect(dialog.getByRole('button', { name: 'Cerrar cuenta' })).toBeFocused();
+  await expect(dialog.locator('.bill-total')).toContainText('31.50');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await mkdir('outputs', { recursive: true });
-  await page.screenshot({ path: 'outputs/precios-cuentas-movil.png', fullPage: true });
-  page.once('dialog', dialog => dialog.accept());
-  await account.getByRole('button', { name: 'Marcar como pagada' }).click();
-  await expect(page.getByText('Pagada · por limpiar', { exact: true })).toBeVisible();
-  await expect(account.getByText(/Todas las cuentas están saldadas/)).toBeVisible();
-  expect(state.released).toBe(false);
-  await expect(page.getByRole('button', { name: 'Liberar mesa' })).toBeEnabled();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Liberar mesa' }).click();
-  await expect(page.getByText('Libre', { exact: true })).toBeVisible();
-  expect(state.paymentCalls).toBe(1);
-  expect(state.released).toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+
+  dialog = await openAccount(page);
+  await confirmPay(page, dialog);
+  await expect(dialog.getByText('Pago registrado. Mesa liberada.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar cuenta' }).click();
+  const firstTable = page.locator('.table-card').filter({ has: page.getByRole('heading', { name: 'Mesa 1', exact: true }) });
+  await expect(firstTable.getByText('Libre', { exact: true })).toBeVisible();
+  expect(state.paymentCalls).toEqual([{ p_bill_id: billId, p_visit_id: visitId, p_expected_version: 4 }]);
 });
 
-test('sin conexión se bloquean pago y liberación', async ({ page, context }) => {
+test('desconexión bloquea el cobro hasta comprobar la cuenta actualizada', async ({ page, context }) => {
   await mockBackend(page);
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Marcar como pagada' })).toBeEnabled();
+  const dialog = await openAccount(page);
+  const pay = dialog.getByRole('button', { name: 'Cobrar y liberar' });
+  await expect(pay).toBeEnabled();
   await context.setOffline(true);
-  await expect(page.getByText(/La cuenta puede estar desactualizada/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Marcar como pagada' })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Liberar mesa' })).toBeDisabled();
+  await expect(dialog.getByText(/La cuenta puede estar desactualizada/)).toBeVisible();
+  await expect(pay).toBeDisabled();
   await context.setOffline(false);
+  await expect(pay).toBeEnabled();
 });
 
-test('una versión desactualizada muestra error y refresca el total', async ({ page }) => {
+test('una versión desactualizada refresca el importe antes de volver a cobrar', async ({ page }) => {
   await mockBackend(page, { payment: 'stale' });
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Marcar como pagada' }).click();
-  await expect(page.getByRole('alert')).toContainText('La cuenta cambió');
-  await expect(page.locator('.bill-total')).toContainText('42.00');
+  const dialog = await openAccount(page);
+  await confirmPay(page, dialog);
+  await expect(dialog.getByRole('alert')).toContainText('La cuenta cambió');
+  await expect(dialog.locator('.bill-total')).toContainText('42.00');
 });
 
-test('respuesta de pago perdida se reconcilia sin duplicar ni liberar la mesa', async ({ page }) => {
+test('la pérdida de respuesta del cobro se resuelve consultando la cuenta y visita originales', async ({ page }) => {
   const state = await mockBackend(page, { payment: 'lost' });
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Marcar como pagada' }).click();
-  await expect(page.getByText(/Todas las cuentas están saldadas/)).toBeVisible();
-  expect(state.paymentCalls).toBe(1);
-  expect(state.released).toBe(false);
+  const dialog = await openAccount(page);
+  await confirmPay(page, dialog);
+  await expect(dialog.getByText('Pago registrado. Mesa liberada.')).toBeVisible();
+  expect(state.paymentCalls).toHaveLength(1);
+  expect(state.occupied).toBe(false);
 });
 
-test('consumo adicional conserva la cuenta pagada y usa el estimado del menú', async ({ page }) => {
-  await mockBackend(page);
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Marcar como pagada' }).click();
-  await expect(page.getByText(/Todas las cuentas están saldadas/)).toBeVisible();
+test('importe cero permite cerrar y liberar sin cobro', async ({ page }) => {
+  const state = await mockBackend(page, { total: '0.00' });
+  const dialog = await openAccount(page);
+  await confirmPay(page, dialog, 'Cerrar sin cobro');
+  await expect(dialog.getByText('Cuenta cerrada sin cobro. Mesa liberada.')).toBeVisible();
+  expect(state.occupied).toBe(false);
+});
+
+test('despacho filtra por mesa y permite entregar y corregir una comanda completa', async ({ page }) => {
+  const state = await mockBackend(page, { orders: [
+    orderRow(firstOrderId, 'Lista', { note: 'Sin cebolla y con ensalada aparte' }),
+    orderRow(secondOrderId, 'En preparación'),
+    orderRow(thirdOrderId, 'Lista', { table: secondTableId }),
+  ] });
+  await page.getByRole('button', { name: 'Despacho de Mesa 1' }).click();
+  const first = page.getByRole('article', { name: /Comanda 88888888/ });
+  const second = page.getByRole('article', { name: /Comanda 99999999/ });
+  await expect(first.getByText('Sin cebolla y con ensalada aparte')).toBeVisible();
+  await expect(second.getByRole('button', { name: /Entregar comanda/ })).toHaveCount(0);
+  await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toHaveCount(0);
+  await first.getByRole('button', { name: /Entregar comanda/ }).click();
+  await expect(page.getByText('Comanda entregada.')).toBeVisible();
+  await expect(second.getByText('En preparación', { exact: true })).toBeVisible();
+  expect(state.transitions).toEqual([{ p_order_id: firstOrderId, p_action: 'deliver', p_expected_version: 0 }]);
+  await page.getByText('Entregas (1)').click();
+  await first.getByRole('button', { name: 'Corregir entrega' }).click();
+  await expect(first.getByRole('button', { name: /Entregar comanda/ })).toBeVisible();
+  expect(state.transitions[1]).toEqual({ p_order_id: firstOrderId, p_action: 'undo_delivery', p_expected_version: 1 });
+  const destination = page.getByRole('combobox', { name: 'Destino', exact: true });
+  await destination.selectOption('all');
+  await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toBeVisible();
+  await page.goBack();
+  await expect(destination).toHaveValue(tableId);
+  await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toHaveCount(0);
+});
+
+test('tablet: cocina prepara la comanda completa y mantiene visibles indicaciones y cancelaciones', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 960 });
+  const state = await mockBackend(page, { role: 'kitchen', orders: [
+    orderRow(firstOrderId, 'Pendiente', { note: 'Sin cebolla y con ensalada aparte' }),
+    orderRow(secondOrderId, 'Pendiente', { table: secondTableId }),
+    orderRow(thirdOrderId, 'Cancelada'),
+  ] });
+  const first = page.getByRole('article', { name: /Comanda 88888888/ });
+  const second = page.getByRole('article', { name: /Comanda 99999999/ });
+  await expect(first.getByText('Sin cebolla y con ensalada aparte')).toBeVisible();
+  expect((await first.boundingBox()).y).toBe((await second.boundingBox()).y);
+  await expect(page.getByText(/Comanda cancelada/)).toBeVisible();
+  await first.getByRole('button', { name: 'Iniciar preparación' }).click();
+  await first.getByRole('button', { name: 'Marcar comanda lista' }).click();
+  await expect(first.getByRole('button', { name: 'Volver a preparación' })).toBeVisible();
+  await expect(second.getByRole('button', { name: 'Iniciar preparación' })).toBeVisible();
+  expect(state.transitions).toEqual([
+    { p_order_id: firstOrderId, p_action: 'start', p_expected_version: 0 },
+    { p_order_id: firstOrderId, p_action: 'ready', p_expected_version: 1 },
+  ]);
+});
+
+test('el mesero retoma un envío para llevar tras recargar, con destino e intento originales', async ({ page }) => {
+  const state = await mockBackend(page, { pickup: 'retry' });
+  await page.getByRole('button', { name: 'Nueva comanda', exact: true }).click();
+  await page.getByRole('button', { name: 'Para llevar', exact: true }).click();
+  const reference = page.getByLabel('Nombre o alias para el retiro');
+  await reference.fill('Rosa');
+  await page.getByRole('button', { name: 'Agregar Hamburguesa' }).click();
+  await page.getByRole('button', { name: 'Enviar pedido', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Reintentar envío' })).toBeVisible();
+  await page.reload();
+  await expect(reference).toHaveValue('Rosa');
+  await expect(reference).toBeDisabled();
+  await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
+  await page.getByRole('button', { name: 'Reintentar envío' }).click();
+  await expect(page.getByRole('heading', { name: 'Despacho', exact: true })).toBeVisible();
+  await expect(page.getByRole('article', { name: /Rosa/ })).toBeVisible();
+  expect(state.submissions).toHaveLength(2);
+  expect(state.submissions[1]).toEqual(state.submissions[0]);
+  expect(state.submissions[0].p_pickup_reference).toBe('Rosa');
+  expect(state.orders).toHaveLength(1);
+});
+
+test('una visita liberada conserva los platos del borrador y exige volver a elegir mesa', async ({ page }) => {
+  await mockBackend(page, { submission: 'stale' });
+  await page.getByRole('button', { name: 'Despacho de Mesa 1' }).click();
+  await page.getByRole('button', { name: 'Nuevo pedido para esta mesa' }).click();
+  await page.getByRole('button', { name: 'Agregar Hamburguesa', exact: true }).click();
+  await page.getByRole('button', { name: 'Enviar comanda', exact: true }).click();
+  await expect(page.getByText(/Vuelve a seleccionar la mesa/).first()).toBeVisible();
+  await expect(page.getByLabel('Mesa activa')).toHaveValue('');
+  await expect(page.getByLabel('Mesa activa')).toBeFocused();
+  await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
+});
+
+test('un nuevo consumo abre otra visita después del cobro', async ({ page }) => {
+  const state = await mockBackend(page);
+  const dialog = await openAccount(page);
+  await confirmPay(page, dialog);
+  await expect(dialog.getByText('Pago registrado. Mesa liberada.')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Cerrar cuenta' }).click();
+  await page.getByRole('button', { name: 'Despacho de Mesa 1' }).click();
   await page.getByRole('button', { name: 'Nuevo pedido para esta mesa' }).click();
   await page.getByRole('button', { name: 'Agregar Hamburguesa', exact: true }).click();
   await expect(page.locator('.draft-total')).toContainText('10.50');
   await page.getByRole('button', { name: 'Enviar comanda', exact: true }).click();
-  await expect(page.getByText(/Comanda confirmada/)).toBeVisible();
+  await expect(page.getByRole('article', { name: /Comanda aaaaaaaa/ })).toBeVisible();
+  await openAccount(page);
+  await expect(dialog.locator('.bill-total')).toContainText('10.50');
+  await expect(dialog.getByRole('button', { name: 'Cobrar y liberar' })).toBeDisabled();
+  expect(state.paidBills.get(billId).total).toBe('31.50');
+  expect(state.visitId).toBe(secondVisitId);
+});
+
+test('el administrador consulta cuentas y puede crear pedidos para llevar', async ({ page }) => {
+  const state = await mockBackend(page, { role: 'admin' });
   await page.getByRole('button', { name: 'Mesas', exact: true }).click();
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Cuenta adicional pendiente' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Cuentas pagadas/ })).toContainText('31.50');
-  await expect(page.getByRole('button', { name: 'Marcar como pagada' })).toBeDisabled();
-});
-
-test('importe cero permite cerrar sin cobro', async ({ page }) => {
-  await mockBackend(page, { total: '0.00' });
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  page.once('dialog', dialog => dialog.accept());
-  await page.getByRole('button', { name: 'Cerrar sin cobro', exact: true }).click();
-  await expect(page.getByText(/Cuenta cerrada sin cobro/)).toBeVisible();
-});
-
-test('envío de una visita anterior conserva los productos y exige volver a elegir mesa', async ({ page }) => {
-  await mockBackend(page, { submission: 'stale' });
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  await page.getByRole('button', { name: 'Nuevo pedido para esta mesa' }).click();
-  await page.getByRole('button', { name: 'Agregar Hamburguesa', exact: true }).click();
-  await page.getByRole('button', { name: 'Enviar comanda', exact: true }).click();
-  await expect(page.getByRole('alert').first()).toContainText('Vuelve a seleccionar la mesa');
-  await expect(page.getByLabel('Mesa activa')).toHaveValue('');
-  await expect(page.getByLabel('Mesa activa')).toBeFocused();
-  await expect(page.locator('.draft-line')).toContainText('Hamburguesa');
-  await expect(page.getByRole('button', { name: 'Enviar comanda', exact: true })).toBeEnabled();
-});
-
-test('administrador consulta cuentas sin acciones de pago', async ({ page }) => {
-  await mockBackend(page, { role: 'admin' });
-  await page.getByRole('button', { name: 'Mesa 1 Ocupada', exact: true }).click();
-  await expect(page.locator('.bill-total')).toContainText('31.50');
-  await expect(page.getByRole('button', { name: 'Marcar como pagada' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Liberar mesa' })).toHaveCount(0);
+  const dialog = await openAccount(page);
+  await expect(dialog.locator('.bill-total')).toContainText('31.50');
+  await expect(dialog.getByRole('button', { name: 'Cobrar y liberar' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Cerrar cuenta' }).click();
+  await page.getByRole('button', { name: 'Nuevo para llevar' }).click();
+  await page.getByLabel('Nombre o alias para el retiro').fill('Alex');
+  await page.getByRole('button', { name: 'Agregar Hamburguesa' }).click();
+  await page.getByRole('button', { name: 'Enviar pedido' }).click();
+  await expect(page.getByRole('heading', { name: 'Retiros', exact: true })).toBeVisible();
+  await expect(page.getByRole('article', { name: /Alex/ })).toBeVisible();
+  expect(state.submissions[0].p_pickup_reference).toBe('Alex');
 });
 
 test('menú: sin precio, validación local, guardado en cero y activación', async ({ page }) => {
@@ -190,7 +376,7 @@ test('menú: sin precio, validación local, guardado en cero y activación', asy
   await expect(page.getByText('Cambios guardados.')).toBeVisible();
   expect(state.savedPrices).toEqual(['0.00']);
   await expect(page.getByRole('button', { name: 'Activar cuentas de mesa' })).toBeEnabled();
-  page.once('dialog', dialog => dialog.accept());
+  page.once('dialog', confirmation => confirmation.accept());
   await page.getByRole('button', { name: 'Activar cuentas de mesa' }).click();
   await expect(page.getByText('Cuentas de mesa activadas.', { exact: true })).toBeVisible();
 });

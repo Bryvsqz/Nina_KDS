@@ -149,46 +149,48 @@ export default function MenuManager({ supabase, active = true, onUnsavedChange }
 
   return <>
     <div className="heading">
-      <span className="eyebrow">ADMINISTRACIÓN</span>
       <h1>Editar menú</h1>
-      <p>Administra productos y precios finales en soles. Las comandas enviadas conservan su nombre y precio originales.</p>
     </div>
     {hasUnsavedChanges && <p className="draft-save-state" role="status">Tienes cambios del menú sin guardar.</p>}
     {notice && <p className={notice.warning ? 'notice warning' : 'notice success'} role={notice.warning ? 'alert' : 'status'}>{notice.text}</p>}
-    {billing && <section className="card">
-      <h2>Cuentas de mesa</h2>
-      <p>{billing.enabled ? 'Activadas. El mesero puede consultar y marcar cuentas como pagadas.'
-        : `Carga los precios antes del próximo turno. ${billing.unpriced_count} productos disponibles sin precio. Las mesas deben estar libres para activar las cuentas.`}</p>
-      {!billing.enabled && <button disabled={busy || hasUnsavedChanges || billing.unpriced_count > 0}
-        aria-busy={busyItem === 'activate'} onClick={activateBilling}>
-        {busyItem === 'activate' ? 'Activando…' : 'Activar cuentas de mesa'}
-      </button>}
-    </section>}
-    <section className="card">
-      <h2>Nuevo producto</h2>
-      <form className="table-controls" onSubmit={event => { event.preventDefault(); save(null, name, true, category, price); }}>
-        <label>Nombre del producto<input value={name} onChange={event => setName(event.target.value)} maxLength={80} required /></label>
-        <label>Categoría
-          <select value={category} onChange={event => setCategory(event.target.value)}>
-            {MENU_CATEGORIES.map(value => <option key={value} value={value}>{value}</option>)}
-          </select>
-        </label>
-        <label>Precio (S/)
-          <input value={price} inputMode="decimal" required placeholder="0.00"
-            aria-invalid={price !== '' && priceToCents(price) === null} onChange={event => setPrice(event.target.value)} />
-          {price !== '' && priceToCents(price) === null && <span className="field-error">Usa un importe desde 0 con hasta dos decimales.</span>}
-        </label>
-        <button disabled={busy || !name.trim() || priceToCents(price) === null} aria-busy={busyItem === 'new'}>
-          {busyItem === 'new' ? 'Agregando…' : 'Agregar producto'}
-        </button>
-      </form>
-    </section>
-    <section className="card">
-      <h2>Productos del menú</h2>
-      {!dishes && <LoadingStatus>Cargando menú…</LoadingStatus>}
-      {dishes?.length === 0 && <p>No hay productos registrados.</p>}
-      {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy}
-        busyItem={busyItem} onDirtyChange={onDirtyChange} />)}
-    </section>
+    <div className="admin-menu-layout">
+      <div className="admin-menu-settings">
+        {billing && <section className="card admin-billing-status">
+          <h2>Cuentas de mesa</h2>
+          <p>{billing.enabled ? 'Activadas. El mesero puede cobrar y liberar la mesa desde su cuenta.'
+            : `Productos disponibles sin precio: ${billing.unpriced_count}. Configura sus precios y deja las mesas libres para activar las cuentas.`}</p>
+          {!billing.enabled && <button disabled={busy || hasUnsavedChanges || billing.unpriced_count > 0}
+            aria-busy={busyItem === 'activate'} onClick={activateBilling}>
+            {busyItem === 'activate' ? 'Activando…' : 'Activar cuentas de mesa'}
+          </button>}
+        </section>}
+        <section className="card">
+          <h2>Nuevo producto</h2>
+          <form className="table-controls" onSubmit={event => { event.preventDefault(); save(null, name, true, category, price); }}>
+            <label>Nombre del producto<input value={name} onChange={event => setName(event.target.value)} maxLength={80} required /></label>
+            <label>Categoría
+              <select value={category} onChange={event => setCategory(event.target.value)}>
+                {MENU_CATEGORIES.map(value => <option key={value} value={value}>{value}</option>)}
+              </select>
+            </label>
+            <label>Precio (S/)
+              <input value={price} inputMode="decimal" required placeholder="0.00"
+                aria-invalid={price !== '' && priceToCents(price) === null} onChange={event => setPrice(event.target.value)} />
+              {price !== '' && priceToCents(price) === null && <span className="field-error">Usa un importe desde 0 con hasta dos decimales.</span>}
+            </label>
+            <button disabled={busy || !name.trim() || priceToCents(price) === null} aria-busy={busyItem === 'new'}>
+              {busyItem === 'new' ? 'Agregando…' : 'Agregar producto'}
+            </button>
+          </form>
+        </section>
+      </div>
+      <section className="card admin-menu-products">
+        <h2>Productos del menú</h2>
+        {!dishes && <LoadingStatus>Cargando menú…</LoadingStatus>}
+        {dishes?.length === 0 && <p>No hay productos registrados.</p>}
+        {dishes?.map(dish => <DishRow key={dish.id} dish={dish} save={save} busy={busy}
+          busyItem={busyItem} onDirtyChange={onDirtyChange} />)}
+      </section>
+    </div>
   </>;
 }

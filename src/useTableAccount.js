@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export default function useTableAccount(supabase, tableId) {
   const [state, setState] = useState({ account: null, connection: 'loading' });
@@ -6,43 +6,53 @@ export default function useTableAccount(supabase, tableId) {
 
   useEffect(() => {
     let active = true;
-    let generation = 0;
-    let pending = false;
+    let request = null;
     let again = false;
     setState({ account: null, connection: 'loading' });
     function offline() {
-      generation += 1;
+      request = null;
+      again = false;
       setState(current => ({ ...current, connection: 'stale' }));
     }
     async function refresh(force = false) {
-      if (!navigator.onLine) { offline(); return; }
-      if (pending) { again = true; return; }
-      pending = true;
-      const version = generation;
+      if (!navigator.onLine) { offline(); return null; }
+      if (request && !force) {
+        again = true;
+        return null;
+      }
+      const signal = AbortSignal.timeout(8000);
+      request = signal;
       if (force) setState(current => ({ ...current, connection: 'refreshing' }));
       try {
         const { data, error } = await supabase.rpc('get_table_account', { p_table_id: tableId })
-          .abortSignal(AbortSignal.timeout(8000));
-        if (active && version === generation) setState(current => error || !data
-          ? { ...current, connection: 'stale' } : { account: data, connection: 'current' });
+          .abortSignal(signal);
+        if (!active || request !== signal) return null;
+        if (error || !data) {
+          setState(current => ({ ...current, connection: 'stale' }));
+          return null;
+        }
+        setState({ account: data, connection: 'current' });
+        return data;
       } catch {
-        if (active && version === generation) setState(current => ({ ...current, connection: 'stale' }));
+        if (active && request === signal) setState(current => ({ ...current, connection: 'stale' }));
+        return null;
       } finally {
-        pending = false;
-        if (active && again) { again = false; refresh(); }
+        if (request === signal) {
+          request = null;
+          if (active && again) {
+            again = false;
+            refresh();
+          }
+        }
       }
     }
     const update = () => refresh();
-    refreshRef.current = () => {
-      generation += 1;
-      setState(current => ({ ...current, connection: 'refreshing' }));
-      return refresh(true);
-    };
+    refreshRef.current = () => refresh(true);
     refresh();
     const channel = supabase.channel(`kds-account:${tableId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `table_id=eq.${tableId}` }, update)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, update)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'table_bills' }, update)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'table_visits', filter: `table_id=eq.${tableId}` }, update)
       .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
     const timer = setInterval(update, 3000);
     window.addEventListener('online', update);
@@ -59,5 +69,6 @@ export default function useTableAccount(supabase, tableId) {
     };
   }, [supabase, tableId]);
 
-  return { ...state, refresh: () => refreshRef.current?.() };
+  const refresh = useCallback(() => refreshRef.current?.(), []);
+  return { ...state, refresh };
 }

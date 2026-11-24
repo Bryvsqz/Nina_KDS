@@ -1,35 +1,32 @@
 # KDS Cabada
 
-## Precios y cuentas de mesa
+## Comandas completas y cobro de mesa
 
-### Preparar y activar
+### Preparar el primer servicio
 
-1. Aplica `supabase/migrations/20261114020132_precios_y_cuentas_de_mesa.sql` en el SQL Editor del proyecto, después de las migraciones anteriores y **antes de publicar este frontend**. El script conserva los datos y deja las cuentas desactivadas. Los precios desconocidos permanecen vacíos; nunca se convierten en cero.
-2. Publica el frontend. Como administrador, entra en **Editar menú** y asigna precios finales en soles a los productos de las cuatro categorías. Se admite `0.00` para cortesías y hasta dos decimales. Las ediciones muestran los cambios pendientes y conservan el aviso antes de cerrar la página. Los productos existentes pendientes aparecen como **Sin precio**.
-3. Antes del siguiente turno, termina el servicio y libera todas las mesas. Actualiza las pestañas de los dispositivos que usarán la app. En **Editar menú**, pulsa **Activar cuentas de mesa**. El servidor exige mesas libres, ninguna comanda de mesa activa y precio en todos los productos disponibles. Los pedidos para llevar no impiden la activación. La activación es permanente en esta versión.
-4. Una vez activadas, las pestañas antiguas no pueden enviar nuevas comandas de mesa ni liberar mesas sin identificar la visita: deben actualizarse. Los intentos ya confirmados siguen pudiendo recuperarse. Las funciones antiguas de menú conservan los precios existentes, pero no permiten ofrecer productos sin precio.
+1. Para una base nueva, aplica `supabase/sprint1.sql` y todos los archivos de `supabase/migrations/` en orden de nombre. Para una base existente, aplica las migraciones que falten. Antes de `20261123000000_comandas_completas.sql`, termina con la versión anterior cualquier comanda o visita de prueba y deja las mesas libres. El script conserva el catálogo, las cuentas cerradas y el historial. Si detecta actividad pendiente, detiene la migración.
+2. Publica el frontend después de aplicar la migración y actualiza las pestañas de los dispositivos. En **Administrar mesas**, configura los nombres y, si corresponde, zona y capacidad. En **Editar menú**, completa los precios finales en soles de los productos disponibles. Usa `0.00` para cortesías.
+3. Como administrador, abre **Editar menú** y pulsa **Activar cuentas de mesa**. La app exige la activación para enviar comandas al salón. Puedes preparar el menú y probar pedidos para llevar antes.
+4. Ensaya el flujo con una base de pruebas y cuentas de mesero, cocina y administración antes de abrir el primer servicio.
 
-### Operar las cuentas
+### Operar el sistema
 
-- **Abrir la mesa.** La primera comanda crea una visita y una cuenta. Las comandas de cualquier mesero se suman a esa cuenta. Cada línea conserva el nombre y precio vigentes al enviarse; el importe del borrador es estimado.
-- **Consultar.** Al abrir una mesa, **Cuenta de la mesa** muestra todo el consumo de la visita, incluso comandas entregadas hace más de diez minutos. En una comanda cancelada solo se cobran las porciones entregadas. Una corrección de entrega anterior al pago puede volver a bloquear el cierre hasta terminar el servicio.
-- **Cobrar.** Cuando no haya comandas pendientes, el mesero pulsa **Marcar como pagada** y confirma mesa e importe. Para un total de cero aparece **Cerrar sin cobro**. Se guardan importe, fecha y usuario. La cuenta pagada no admite modificaciones ni reversión en esta versión.
-- **Limpiar.** Después del pago la mesa permanece **Pagada · por limpiar**. Solo después de limpiarla se pulsa **Liberar mesa**. No se puede liberar con cuentas abiertas o servicio pendiente.
-- **Consumo adicional.** Si piden algo más después del pago, **Nuevo pedido para esta mesa** abre otra cuenta en la misma visita. Se muestran por separado el saldo nuevo y las cuentas pagadas. Se debe cerrar el saldo adicional antes de liberar.
-- **Conexión.** Los dispositivos sincronizan periódicamente y mediante Realtime. Sin conexión se bloquean pago y liberación. Si se pierde la respuesta de un pago, revisa el estado que recupera la app: repetir el mismo pago no lo duplica. Si una mesa se liberó después de seleccionarla en un borrador pendiente, se conservan sus productos y se exige volver a elegir la mesa.
+- **Tomar pedidos.** El mesero elige **Mesa** o **Para llevar** en **Nueva comanda**. Para llevar requiere una referencia. Administración también puede tomar y confirmar retiros. La primera comanda de mesa abre una visita y una cuenta. Cada envío crea una comanda independiente, con los precios e indicaciones de ese momento.
+- **Preparar y despachar.** Cocina inicia la preparación y marca lista toda la comanda. Desde **Despacho**, el mesero entrega la comanda completa o confirma el retiro. El filtro de destino permite ver solo una mesa o los pedidos para llevar. Las comandas pendientes o en preparación se pueden cancelar desde la cuenta que las creó.
+- **Corregir.** Cocina y administración pueden devolver una comanda lista a preparación antes de entregarla. El mesero puede corregir una entrega de mesa desde **Entregas** mientras la cuenta siga abierta. Tras la corrección, la comanda vuelve a **Lista** y la cuenta queda bloqueada hasta completar la entrega.
+- **Cobrar y liberar.** Abre **Cuenta** desde la tarjeta de mesa o su despacho. El mesero confirma el importe con **Cobrar y liberar**. Para un total de cero, usa **Cerrar sin cobro**. La misma operación registra el pago, cierra la visita y devuelve la mesa a **Libre**. El siguiente pedido abre una visita nueva.
+- **Recuperar conexión.** La app relee el estado antes de permitir repetir una acción cuyo resultado fue incierto. Si un pedido se preparó para una visita que ya se cerró, conserva los platos y pide seleccionar la mesa de nuevo.
 
-El administrador consulta las cuentas desde **Mesas** y edita precios desde **Editar menú**. El registro de pagos y la liberación corresponden al mesero. No se registran métodos de pago, pagos parciales, propinas, recargos ni comprobantes fiscales. Los pedidos para llevar mantienen su flujo de preparación y retiro, sin cuentas de mesa.
+### Verificar
 
-### Validar antes del primer turno
+1. Ejecuta `npm test`, `npm run build` y `npm run test:ui`. Las pruebas de navegador usan respuestas simuladas de Supabase. En Windows usan Edge. En otros sistemas instala Chromium con `npx playwright install chromium`.
+2. En Supabase de prueba, abre dos sesiones de mesero y una de cocina. Envía dos comandas a la misma mesa, entrega la primera y comprueba que la segunda sigue pendiente. Intenta completar la misma entrega y el mismo cobro desde ambos dispositivos. Comprueba que cada acción queda registrada una sola vez.
+3. En una mesa atendida, enfrenta **Cobrar y liberar** con el envío de otra comanda o con **Corregir entrega**. Si entra primero el pedido o la corrección, el cobro exige actualizar la cuenta o terminar el servicio. Si entra primero el cobro, un borrador anterior exige elegir mesa de nuevo y una corrección anterior se rechaza.
+4. Prueba retiros desde ambos roles, el cierre de una cuenta de cero y una comanda con indicaciones largas. Repite en celular y tablet y simula la pérdida de conexión durante el cobro. Registra latencia de refresco y reconexión y ensaya una restauración de respaldo del proyecto de prueba antes de usarlo en servicio.
 
-1. En una base de prueba, usa dos meseros, cocina y administrador en sesiones distintas. Envía varias comandas a una mesa desde ambos meseros y comprueba el total. Entrega una, espera más de diez minutos y verifica que sigue en la cuenta.
-2. Cambia el precio de un producto y envía otra comanda: la anterior debe conservar el importe original. Cancela una comanda con una porción entregada y comprueba que solo esa porción permanezca en el total.
-3. Intenta pagar antes de completar el servicio. Después termina las entregas y paga: debe seguir ocupada. Prueba un doble toque, una respuesta de pago perdida y una corrección de entrega tras el pago. No deben duplicar el registro ni modificar la cuenta cerrada.
-4. Desde dos dispositivos, intenta enviar un pedido mientras el otro marca el pago. Si el pedido llegó primero, el pago debe exigir revisar la cuenta; si el pago llegó primero, el pedido debe abrir otra cuenta. Repite con cancelación y corrección de entrega simultáneas al pago.
-5. Envía consumo adicional, págalo, limpia y libera. Inicia otra visita en la misma mesa y comprueba que no incluya los consumos anteriores. Reintenta una liberación anterior y un envío que quedó pendiente antes de liberar: ninguno debe afectar a los clientes nuevos.
-6. En un celular, revisa detalle, subtotales, botones y ambos estados de la mesa. Desconecta la red, comprueba el bloqueo de pago y liberación y reconecta. Verifica también una cuenta completamente cancelada con cierre sin cobro, y que administrador y cocina no puedan registrar pagos.
+## Migraciones anteriores
 
-Pruebas locales: `npm test` aplica todas las migraciones a PostgreSQL embebido (PGlite), configura roles y RLS y comprueba cálculo, permisos, reintentos y los dos órdenes posibles de pedido/pago. `npm run test:ui` verifica el flujo móvil en un navegador con respuestas de Supabase simuladas y sin acceso a producción; usa Edge en Windows y Chromium de Playwright en otros sistemas. En estos últimos, instala primero el navegador con `npx playwright install chromium`. Ejecuta también `npm run build`. Las pruebas embebidas no usan conexiones simultáneas independientes: los bloqueos deben comprobarse con las dos sesiones del ensayo anterior en Supabase antes del piloto.
+Los apartados siguientes documentan el comportamiento de las versiones previas. Para operar la versión actual, usa el flujo de comandas completas.
 
 ## Categorías del menú y vista de mesas
 
@@ -134,18 +131,19 @@ Estas instrucciones preparan el esquema inicial con datos ficticios. Necesitará
 2. Crea un proyecto nuevo. Elige un nombre, una contraseña para la base de datos y una región cercana a tus usuarios. Guarda la contraseña en un gestor seguro y espera a que termine la creación.
    En Security, activa **Enable Data API**, desactiva **Automatically expose new tables** y activa **Enable automatic RLS**. El script concede acceso explícito a las tablas necesarias.
 3. Abre **SQL Editor**, crea una consulta nueva, pega todo el contenido de `supabase/sprint1.sql` y pulsa **Run**. Úsalo una sola vez en un proyecto nuevo. El script crea las tablas, reglas de acceso, función de envío y datos ficticios, y activa los cambios de `orders` en Realtime.
-   En otra consulta ejecuta también `supabase/migrations/20261108000000_sprint2.sql` antes de usar el código actual.
-4. Abre **Authentication → Users** y crea dos usuarios con contraseña, uno para mesero y otro para cocina. Marca el correo como confirmado si el formulario ofrece esa opción. Anota sus correos y contraseñas.
-5. En SQL Editor ejecuta la siguiente consulta reemplazando los dos correos por los que creaste. Conserva las comillas simples. El resultado debe mostrar dos filas. Para una tercera cuenta puedes usar el rol `admin`, que en este sprint puede consultar la cola.
+   En consultas separadas, ejecuta todos los archivos de `supabase/migrations/` en orden de nombre antes de usar el código actual.
+4. Abre **Authentication → Users** y crea tres usuarios con contraseña para mesero, cocina y administración. Marca el correo como confirmado si el formulario ofrece esa opción. Anota sus correos y contraseñas.
+5. En SQL Editor ejecuta la siguiente consulta reemplazando los tres correos por los que creaste. Conserva las comillas simples. El resultado debe mostrar tres filas.
 
 ```sql
 insert into public.profiles (id, role)
 select id, case email
   when 'mesero@ejemplo.com' then 'waiter'
   when 'cocina@ejemplo.com' then 'kitchen'
+  when 'admin@ejemplo.com' then 'admin'
 end
 from auth.users
-where email in ('mesero@ejemplo.com', 'cocina@ejemplo.com')
+where email in ('mesero@ejemplo.com', 'cocina@ejemplo.com', 'admin@ejemplo.com')
 returning id, role;
 ```
 
@@ -176,9 +174,9 @@ Abre la dirección local que muestra Vite. Inicia sesión con la cuenta de meser
 4. En **Environment Variables**, agrega `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` con los valores de Supabase. Selecciona los entornos donde ejecutarás la aplicación.
 5. Pulsa **Deploy**. Abre la URL que entrega Vercel desde ambos celulares. Si cambias variables después de publicar, genera un nuevo despliegue para incorporarlas.
 
-### 4. Comprobar la demo
+### 4. Comprobar el flujo
 
-1. Como mesero, selecciona Mesa 4, agrega dos hamburguesas y revisa el resumen. Baja una cantidad hasta cero y vuelve a agregarla. Las mesas inactivas y platos agotados no deben aparecer.
+1. Completa precios y activa las cuentas en **Editar menú**. Como mesero, selecciona Mesa 4, agrega dos hamburguesas y revisa el resumen. Baja una cantidad hasta cero y vuelve a agregarla. Las mesas inactivas y platos agotados no deben aparecer.
 2. Envía la comanda y comprueba que aparece su identificador. Recarga cocina y confirma que sigue allí. Envía otra comanda para la misma mesa y comprueba que tenga otro identificador.
 3. Mantén cocina abierta y envía desde el otro celular. Con buena conexión, comprueba que llega en un máximo de cinco segundos y que se muestran mesa, hora, platos y cantidades. Envía varias comandas para comprobar el orden de llegada.
 4. Prueba también una comanda incompleta y la cola vacía en un proyecto recién creado.
