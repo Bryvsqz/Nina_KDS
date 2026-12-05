@@ -1,60 +1,61 @@
-# KDS Cabada Restaurant
+# Nina KDS
 
-## ¿Qué problema resuelve?
+Sistema de comandas para coordinar salón y cocina en Cabada Restaurant. El equipo puede ver qué se pidió, qué sigue en preparación y qué está listo para entregar o retirar, sin tener que ir a preguntar a la otra estación.
 
-Cuando salón y cocina tienen pedidos en distintos estados, es fácil perder de vista qué falta preparar o qué porción ya llegó a la mesa. Cabada reúne el estado de las comandas en una sola vista compartida, desde el pedido hasta la entrega o el retiro.
+Es un **proyecto independiente**. El dueño vio una primera demo y probó brevemente una versión posterior. Falta un piloto durante un servicio real.
 
-## ¿Qué hace?
+## Una comanda, del pedido al cierre
 
-| Vista | Función |
+- **Salón** registra pedidos con indicaciones, consulta las mesas, despacha comandas completas y puede consultar y cerrar la cuenta.
+- **Cocina** ve la cola por llegada, recibe avisos de pedidos nuevos y marca las comandas listas para despacho.
+- **Administración** configura mesas, carta y existencias, gestiona pedidos para llevar y consulta ventas.
+
+Capturas de la interfaz rediseñada, con datos ficticios en un entorno aislado.
+
+| Mesas y salón | Cola de cocina |
 | --- | --- |
-| **Salón** | Toma comandas con indicaciones, consulta el estado de las mesas y registra entregas por porción. |
-| **Cocina** | Ordena la cola por llegada, avisa cuando entra una comanda y permite marcar o corregir porciones listas. |
-| **Administración** | Gestiona mesas, categorías y disponibilidad del menú, y atiende pedidos para llevar. |
+| ![Estado de las mesas y acceso a cada cuenta](capturas/mesas.png) | ![Cola de comandas pendientes, en preparación y listas](capturas/cocina.png) |
 
-## ¿Cuál fue mi participación?
+<details>
+<summary>Ver el resumen de ventas</summary>
 
-Fue un proyecto independiente. Conversé con el dueño, le mostré una primera demo para recoger su interés y convertí lo que hablamos en historias de usuario con criterios de aceptación. Organicé esas historias en sprints e iteré con Codex: definía lo que debía cumplir, revisaba lo que devolvía y probaba los flujos antes de avanzar.
+![Panel de ventas con dos cobros ficticios y cifras de preparación](capturas/ventas.png)
 
-Rediseñé la interfaz con ayuda de Stitch cuando vi que la primera versión no facilitaba el uso. El dueño probó la siguiente versión brevemente; a partir de esa prueba hice ajustes e incorporé una vista de ventas en una versión posterior. Esa vista no está en el código de la rama principal que documenta este README.
+</details>
 
-## ¿Con qué se construyó?
+## Cómo lo desarrollé
 
-**React y Vite** para las pantallas; **Supabase Auth, PostgreSQL y Realtime** para perfiles, permisos y actualización entre dispositivos; **Vercel** para el despliegue. Las operaciones sobre la base evitan crear comandas duplicadas si se reintenta el envío y guardan un historial de las correcciones por porción.
+Conversé con el dueño y le mostré una primera demo para confirmar que el flujo respondía a una necesidad del restaurante. Convertí lo conversado en historias de usuario con criterios de aceptación, las organicé en sprints y trabajé con Codex. En cada entrega revisaba el código y probaba el flujo antes de pasar al siguiente sprint.
 
-Usé IA para explorar requisitos, diseñar pantallas e implementar y configurar la aplicación. Los criterios de aceptación y la revisión de los resultados fueron parte de mi trabajo en cada sprint.
+Al probar la primera interfaz vi que no facilitaba el uso y la rediseñé con ayuda de Stitch. Después de la prueba breve con el dueño hice ajustes y añadí la vista de ventas. Usé IA también para explorar requisitos y trabajar la configuración; el alcance y la validación de lo entregado quedaron a mi cargo.
 
-## ¿Cómo se ve?
+La interfaz usa **React y Vite**. **Supabase Auth** identifica al personal, **PostgreSQL** aplica permisos y reglas de negocio, y **Supabase Realtime** actualiza las pantallas. Los reintentos reutilizan un identificador para evitar comandas duplicadas. La aplicación se sirve mediante **Vercel**.
 
-Capturas de la interfaz de esta rama, con mesas, platos y comandas ficticios en un entorno aislado.
+## Probar la versión de las capturas
 
-| Mesas | Entrega por porción |
-| --- | --- |
-| ![Vista móvil con mesas libres, ocupadas y por servir](capturas/mesas.png) | ![Detalle de la mesa con indicaciones y una porción disponible para entregar](capturas/entrega-por-porcion.png) |
+La interfaz rediseñada y el módulo de ventas están en [`codex/precios-cuentas-mesa`](https://github.com/Bryvsqz/Nina_KDS/tree/codex/precios-cuentas-mesa). La rama `main` conserva la versión anterior del código.
 
-![Cola de cocina con una comanda en preparación y otra pendiente](capturas/cocina.png)
+Para probarla sin tocar datos del restaurante, cambia a esa rama desde la raíz de tu clon:
 
-## ¿Cómo se prueba?
+```sh
+git switch codex/precios-cuentas-mesa
+```
 
-La vista alojada requiere una cuenta de trabajo. Para probar el flujo sin tocar datos del restaurante, usa un proyecto **de prueba** en Supabase:
+Usa un proyecto de Supabase **de prueba**:
 
-1. Aplica [el SQL inicial](supabase/sprint1.sql) y las [migraciones](supabase/migrations) en orden de nombre.
-2. Crea cuentas en Supabase Auth y vincula sus UUID en `public.profiles` con los roles `waiter`, `kitchen` y `admin`.
-3. Copia [`.env.example`](.env.example) a `.env.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY`. Usa una clave publicable, no una clave de servicio.
+1. Aplica `supabase/sprint1.sql` y los archivos de `supabase/migrations` en orden de nombre.
+2. Crea cuentas de prueba en Supabase Auth y vincula sus UUID en `public.profiles` con los roles `waiter`, `kitchen` y `admin`.
+3. Copia `.env.example` a `.env.local` y configura `VITE_SUPABASE_URL` y `VITE_SUPABASE_PUBLISHABLE_KEY` con la URL y la clave publicable de prueba, no con una clave privilegiada.
 
 ```sh
 npm ci
 npm run dev
 ```
 
-Abre la URL que indica Vite. Envía una comanda desde salón, marca una porción lista desde cocina y regístrala como entregada desde salón. `npm run build` comprueba la compilación.
+Abre la URL de Vite. Toma una comanda desde Salón, márcala lista en Cocina y confirma la entrega desde Salón. `npm test` ejecuta las pruebas unitarias.
 
-## ¿En qué estado está?
+## Próximos pasos
 
-**Prototipo funcional, con piloto pendiente.** El dueño vio el sistema y lo probó brevemente. Aún falta probarlo durante un servicio real; no se presentan métricas de adopción ni de tiempos de atención.
-
-## ¿Qué mejoraría?
-
-- Hacer un piloto corto con meseros y cocina. Medir cuánto tarda registrar y entregar una comanda, y anotar dónde se producen dudas o errores.
-- Probar en los Android del restaurante qué sucede con el aviso sonoro y las comandas pendientes cuando la Wi-Fi se corta y vuelve.
-- Revisar el resumen de ventas con el dueño: comprobar que los totales cuadren con el cierre y que las anulaciones o correcciones queden claras.
+1. Hacer un piloto corto con el personal para medir el tiempo entre pedido y entrega y detectar puntos de confusión.
+2. Probar en los Android del restaurante la recuperación tras cortes de Wi-Fi y el aviso sonoro de cocina.
+3. Contrastar el resumen de ventas con el cierre real y comprobar cómo aparecen las anulaciones y correcciones.
