@@ -1,117 +1,98 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
-const activeStatuses = ['Pendiente', 'En preparación', 'Lista'];
-const cancellationNoticeMs = 10 * 60 * 1000;
-
-export default function useServiceOrders(supabase, view) {
+export default function useServiceOrders(gateway, view, enabled = true) {
   const [orders, setOrders] = useState(null);
   const [connection, setConnection] = useState('loading');
-  const [busyOrder, setBusyOrder] = useState(null);
   const [busyAction, setBusyAction] = useState(null);
   const [actionMessage, setActionMessage] = useState(null);
-  const runningAction = useRef(false);
+  const actionInFlight = useRef(false);
   const refreshQueue = useRef(null);
+  const refresh = useCallback(() => refreshQueue.current?.(), []);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     let active = true;
-    let refreshing = false;
-    let refreshAgain = false;
-    let connectionVersion = 0;
+    let generation = 0;
+    let inFlight = null;
 
     function markOffline() {
-      connectionVersion += 1;
+      generation += 1;
+      inFlight = null;
       setConnection('stale');
     }
 
-    async function refresh() {
+    function refresh(force = false) {
       if (!navigator.onLine) {
         markOffline();
         return;
       }
-      if (refreshing) {
-        refreshAgain = true;
-        return;
-      }
+      if (inFlight && !force) return inFlight;
 
-      refreshing = true;
-      const version = connectionVersion;
-      const query = supabase.from('orders')
-        .select('id,created_at,completed_at,status,table_id,table_name,submitted_by,order_type,pickup_reference,cancelled_at,order_items(id,dish_name,quantity,note,ready_quantity,delivered_quantity)')
-        .order('created_at').order('id');
-      if (view === 'kitchen') {
-        const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
-        query.or(`status.in.(${activeStatuses.join(',')}),and(status.eq.Cancelada,cancelled_at.gte.${since})`);
-      } else if (view === 'pickup') {
-        query.in('status', activeStatuses).eq('order_type', 'pickup');
-      } else {
-        const since = new Date(Date.now() - cancellationNoticeMs).toISOString();
-        query.or(`status.in.(${activeStatuses.join(',')}),and(status.eq.Entregada,completed_at.gte.${since})`)
-          .eq('order_type', 'table');
-      }
-      const { data, error } = await query.abortSignal(AbortSignal.timeout(8000));
-      refreshing = false;
-
-      if (!active) return;
-      if (version === connectionVersion) {
-        setConnection(error ? 'stale' : 'current');
-        if (!error) setOrders(data);
-      }
-      if (refreshAgain) {
-        refreshAgain = false;
-        refresh();
-      }
+      const request = ++generation;
+      if (force) setConnection('refreshing');
+      inFlight = gateway.list(view).then(updated => {
+        if (!active || generation !== request) return;
+        setOrders(updated);
+        setConnection('current');
+      }).catch(() => {
+        if (active && generation === request) setConnection('stale');
+      }).finally(() => {
+        if (generation === request) inFlight = null;
+      });
+      return inFlight;
     }
 
-    refreshQueue.current = () => {
-      connectionVersion += 1;
-      setConnection('refreshing');
-      refresh();
-    };
-    refresh();
-    const channel = supabase.channel(`kds-orders:${view}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, refresh)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items' }, refresh)
-      .subscribe(status => { if (status === 'SUBSCRIBED') refresh(); });
-    const timer = setInterval(refresh, 3000);
+    const update = () => refresh();
+    refreshQueue.current = () => refresh(true);
+    update();
+    const unsubscribe = gateway.subscribe(view, update);
+    const timer = setInterval(update, 3000);
     window.addEventListener('offline', markOffline);
-    window.addEventListener('online', refresh);
-    window.addEventListener('focus', refresh);
+    window.addEventListener('online', update);
+    window.addEventListener('focus', update);
     return () => {
       active = false;
       refreshQueue.current = null;
       clearInterval(timer);
       window.removeEventListener('offline', markOffline);
-      window.removeEventListener('online', refresh);
-      window.removeEventListener('focus', refresh);
-      supabase.removeChannel(channel);
+      window.removeEventListener('online', update);
+      window.removeEventListener('focus', update);
+      unsubscribe();
     };
-  }, [supabase, view]);
+  }, [gateway, view, enabled]);
 
-  async function runAction(orderId, name, args, { successMessage, updateOrders, undoAction } = {}) {
-    if (runningAction.current || connection !== 'current' || !navigator.onLine) return false;
-    runningAction.current = true;
-    setBusyOrder(orderId);
-    setBusyAction({ orderId, name, itemId: args.p_item_id ?? null });
+  async function transition(order, action, { successMessage } = {}) {
+    if (actionInFlight.current || connection !== 'current' || !navigator.onLine) return false;
+    actionInFlight.current = true;
+    setBusyAction({ orderId: order.id, action });
     setActionMessage(null);
-    const { error } = await supabase.rpc(name, args).abortSignal(AbortSignal.timeout(8000));
-    if (error) {
-      const message = error.code === 'KD001' || error.code === '42501'
+    let confirmed = false;
+
+    try {
+      await gateway.transition(order, action);
+      confirmed = true;
+    } catch (error) {
+      const rejected = ['KD001', 'KD002', '42501'].includes(error.code);
+      if (!rejected && action === 'pay_pickup') {
+        confirmed = Boolean(await gateway.findPickupPayment(order.id).catch(() => null));
+      }
+      const message = rejected
         ? error.message
-        : 'No se confirmó el cambio. Revisa las cantidades y el estado actualizado antes de repetirlo.';
-      setActionMessage({ message, warning: true });
-    } else {
-      if (updateOrders) setOrders(updateOrders);
-      if (successMessage) setActionMessage({ message: successMessage, warning: false, undoAction });
+        : 'No se confirmó el cambio. Revisa el estado actualizado de la comanda antes de repetirlo.';
+      if (!confirmed) setActionMessage({ message, warning: true });
+    } finally {
+      await refreshQueue.current?.();
+      actionInFlight.current = false;
+      setBusyAction(null);
     }
-    refreshQueue.current?.();
-    runningAction.current = false;
-    setBusyOrder(null);
-    setBusyAction(null);
-    return !error;
+    if (confirmed && successMessage) setActionMessage({ message: successMessage, warning: false });
+    return confirmed;
   }
 
-  const isActionBusy = (orderId, name, itemId = null) => busyAction?.orderId === orderId
-    && busyAction.name === name && busyAction.itemId === itemId;
-
-  return { orders, connection, busyOrder, actionMessage, runAction, isActionBusy };
+  return {
+    orders, connection, actionMessage, transition,
+    refresh,
+    busyOrder: busyAction?.orderId ?? null,
+    isActionBusy: (orderId, action) => busyAction?.orderId === orderId && busyAction.action === action,
+  };
 }

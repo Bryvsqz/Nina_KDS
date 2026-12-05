@@ -31,15 +31,9 @@ Al probar la primera interfaz vi que no facilitaba el uso y la rediseñé con ay
 
 La interfaz usa **React y Vite**. **Supabase Auth** identifica al personal, **PostgreSQL** aplica permisos y reglas de negocio, y **Supabase Realtime** actualiza las pantallas. Los reintentos reutilizan un identificador para evitar comandas duplicadas. La aplicación se sirve mediante **Vercel**.
 
-## Probar la versión de las capturas
+## Probar en local
 
-La interfaz rediseñada y el módulo de ventas están en [`codex/precios-cuentas-mesa`](https://github.com/Bryvsqz/Nina_KDS/tree/codex/precios-cuentas-mesa). La rama `main` conserva la versión anterior del código.
-
-Para probarla sin tocar datos del restaurante, cambia a esa rama desde la raíz de tu clon:
-
-```sh
-git switch codex/precios-cuentas-mesa
-```
+La rama principal (`main`) contiene la versión de las capturas. Ejecuta estos pasos desde la raíz del repositorio.
 
 Usa un proyecto de Supabase **de prueba**:
 
@@ -52,7 +46,9 @@ npm ci
 npm run dev
 ```
 
-Abre la URL de Vite. Toma una comanda desde Salón, márcala lista en Cocina y confirma la entrega desde Salón. `npm test` ejecuta las pruebas unitarias.
+Abre la URL de Vite. Toma una comanda desde Salón, márcala lista en Cocina y confirma la entrega desde Salón. `npm test` ejecuta las pruebas unitarias y de integración con PostgreSQL en memoria. Para probar la interfaz con un backend simulado, instala Chromium con `npx playwright install chromium` y ejecuta `npm run test:ui`. En Windows, las pruebas de interfaz usan Microsoft Edge.
+
+El despliegue automático de `main` a Vercel está pausado para conservar la versión publicada hasta verificar que su base de datos tiene las migraciones que requiere el rediseño.
 
 ## Próximos pasos
 

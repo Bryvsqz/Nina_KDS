@@ -1,243 +1,256 @@
-import React, { useCallback, useState } from 'react';
-import useTables from './useTables.js';
-import OrderDraft from './Waiter.jsx';
-import useServiceOrders from './useServiceOrders.js';
-import PickupService from './PickupService.jsx';
-import useHashNavigation from './useHashNavigation.js';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import LoadingStatus from './LoadingStatus.jsx';
+import OrderCard, { orderDestination, useOrderClock } from './OrderCard.jsx';
+import { countReadyOrders, ordersForDispatch } from './orderViews.js';
+import TableAccount from './TableAccount.jsx';
+import OrderDraft from './Waiter.jsx';
+import useHashNavigation from './useHashNavigation.js';
+import useServiceOrders from './useServiceOrders.js';
+import useTables from './useTables.js';
+import Icon from './Icon.jsx';
+import Kitchen from './Kitchen.jsx';
+import { estimateTotal, formatMoney } from './money.js';
 
-const labels = { free: 'Libre', occupied: 'Ocupada', ready: 'Por servir', unknown: 'Sin actualizar' };
-const isWaiterRoute = value => ['tables', 'draft', 'service', 'pickup'].includes(value)
-  || /^table:[0-9a-f-]{36}$/i.test(value);
+const tableStatuses = { free: 'Libre', pending: 'Pendiente', ready: 'Por servir', attended: 'Atendida' };
+const tableRoute = /^(?:dispatch|table):([0-9a-f-]{36})$/i;
+const isWaiterRoute = value => ['tables', 'draft', 'dispatch', 'service', 'pickup'].includes(value) || tableRoute.test(value);
+const isAdminRoute = value => isWaiterRoute(value) || ['kitchen', 'settings', 'menu', 'sales'].includes(value) || /^service:table:[0-9a-f-]{36}$/i.test(value);
 
-export default function WaiterService({ supabase, userId, readOnly = false,
-  selectedTableId, onSelectTable, onBackToTables }) {
-  const [route, navigate] = useHashNavigation('waiter', 'tables', isWaiterRoute, !readOnly);
-  const [readOnlySelectedId, setReadOnlySelectedId] = useState(null);
-  const view = readOnly ? 'tables' : route.startsWith('table:') ? 'tables' : route;
-  const selectedId = readOnly ? (selectedTableId ?? readOnlySelectedId) : route.startsWith('table:') ? route.slice(6) : null;
-  const [tableSelection, setTableSelection] = useState(null);
-  const { tables, connection: tableConnection, refresh } = useTables(supabase);
-  const { orders, connection, busyOrder, actionMessage, runAction, isActionBusy } = useServiceOrders(supabase, 'waiter');
-  const disabled = connection !== 'current' || busyOrder !== null;
-  const refreshTables = useCallback(() => refresh(true), [refresh]);
-  const selected = tables?.find(table => table.id === selectedId);
-  const activeOrders = orders?.filter(order => order.status !== 'Entregada');
-  const recentCompleted = orders?.filter(order => order.status === 'Entregada');
-  const canCorrectCompleted = (order, table) => Boolean(table?.occupied &&
-    (!table.last_released_at || new Date(order.completed_at) > new Date(table.last_released_at)));
-  const ordersForTable = new Map();
-  const readyForTable = new Map();
-  let readyCount = 0;
-  for (const order of activeOrders ?? []) {
-    const ready = order.order_items.reduce((total, item) => total + item.ready_quantity - item.delivered_quantity, 0);
-    readyCount += ready;
-    if (!ordersForTable.has(order.table_id)) ordersForTable.set(order.table_id, []);
-    ordersForTable.get(order.table_id).push(order);
-    readyForTable.set(order.table_id, (readyForTable.get(order.table_id) ?? 0) + ready);
-  }
+function filterOrders(orders, filter) {
+  if (filter === 'all') return orders;
+  if (filter === 'pickup') return orders.filter(order => order.type === 'pickup');
+  return orders.filter(order => order.tableId === filter);
+}
 
-  function tableStatus(table) {
-    if (!orders) return 'unknown';
-    if (readyForTable.get(table.id) > 0) return 'ready';
-    if (table.occupied || ordersForTable.has(table.id)) return 'occupied';
-    return 'free';
-  }
+function tableStatus(table) {
+  if (Object.hasOwn(tableStatuses, table.service_status)) return table.service_status;
+  return table.occupied ? 'pending' : 'free';
+}
 
-  function openTable(table) {
-    if (readOnly) {
-      if (onSelectTable) onSelectTable(table.id);
-      else setReadOnlySelectedId(table.id);
-    }
-    else navigate(`table:${table.id}`);
-  }
-
-  function backToTables() {
-    if (readOnly) {
-      if (onBackToTables) onBackToTables();
-      else setReadOnlySelectedId(null);
-    }
-    else navigate('tables');
-  }
-
-  function renderTable(table) {
-    const status = tableStatus(table);
-    return <button key={table.id} className={`table-marker table-${status}`} onClick={() => openTable(table)}>
-      <strong>{table.name}</strong>
-      <span>{labels[status]}</span>
-    </button>;
-  }
-
-  function cancel(order) {
-    const confirmed = window.confirm(`¿Cancelar la comanda #${order.id.slice(0, 8)} de ${order.table_name}? Se conservarán las entregas registradas.`);
-    if (confirmed) runAction(order.id, 'cancel_order', { p_order_id: order.id }, {
-      successMessage: 'Comanda cancelada. Se conservaron las entregas registradas.',
-    });
-  }
-
-  function deliver(order, item) {
-    const delivered = item.delivered_quantity + 1;
-    runAction(order.id, 'deliver_portion', {
-      p_item_id: item.id, p_expected_delivered: item.delivered_quantity,
-    }, {
-      successMessage: 'Entrega registrada.',
-      undoAction: () => undoDelivery(order, item, delivered),
-      updateOrders: current => current.map(entry => {
-        if (entry.id !== order.id) return entry;
-        const items = entry.order_items.map(line => line.id === item.id
-          ? { ...line, delivered_quantity: Math.max(line.delivered_quantity, delivered) }
-          : line);
-        const completed = entry.status === 'Lista' && items.every(line => line.delivered_quantity === line.quantity);
-        return { ...entry, order_items: items,
-          status: completed ? 'Entregada' : entry.status,
-          completed_at: completed ? new Date().toISOString() : entry.completed_at };
-      }),
-    });
-  }
-
-  function undoDelivery(order, item, expectedDelivered = item.delivered_quantity) {
-    runAction(order.id, 'undo_deliver_portion', {
-      p_item_id: item.id, p_expected_delivered: expectedDelivered,
-    }, {
-      successMessage: 'Corrección registrada. La porción volvió a estar pendiente de entrega.',
-      updateOrders: current => current.map(entry => {
-        if (entry.id !== order.id) return entry;
-        return {
-          ...entry,
-          status: entry.status === 'Entregada' ? 'Lista' : entry.status,
-          completed_at: entry.status === 'Entregada' ? null : entry.completed_at,
-          order_items: entry.order_items.map(line => line.id === item.id
-            ? { ...line, delivered_quantity: expectedDelivered - 1 } : line),
-        };
-      }),
-    });
-  }
-
-  async function release() {
-    if (await runAction(selected.id, 'release_table', { p_table_id: selected.id }, {
-      successMessage: `${selected.name} quedó libre.`,
-    })) refreshTables();
-  }
-
-  const serviceVisible = readOnly ? Boolean(selected) : view === 'service' || (view === 'tables' && Boolean(selected));
-  const visibleOrders = view === 'tables' && selected ? activeOrders && (ordersForTable.get(selected.id) ?? []) : activeOrders;
-  const visibleCompleted = view === 'tables' && selected
-    ? recentCompleted?.filter(order => order.table_id === selected.id) : recentCompleted;
-  const releaseBlocked = Boolean(selected && ordersForTable.has(selected.id));
+function Salon({ tables, orders, now, onDispatch, onAccount, connection }) {
+  const counts = { free: 0, pending: 0, ready: 0, attended: 0 };
+  for (const table of tables ?? []) counts[tableStatus(table)] += 1;
 
   return <>
-    {!readOnly && <nav className="service-nav" aria-label="Vista de mesero">
-      <button className={view === 'tables' ? undefined : 'secondary'} aria-pressed={view === 'tables'}
-        onClick={backToTables}>Mesas</button>
-      <button className={view === 'draft' ? undefined : 'secondary'} aria-pressed={view === 'draft'}
-        onClick={() => navigate('draft')}>Nueva comanda</button>
-      <button className={view === 'service' ? undefined : 'secondary'} aria-pressed={view === 'service'}
-        onClick={() => navigate('service')}>Servicio <span aria-live="polite">· {readyCount} por recoger</span></button>
-      <button className={view === 'pickup' ? undefined : 'secondary'} aria-pressed={view === 'pickup'}
-        onClick={() => navigate('pickup')}>Para llevar</button>
-    </nav>}
-    {!readOnly && <div hidden={view !== 'draft'}>
-      <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={refreshTables} />
-    </div>}
-    {!readOnly && view === 'pickup' && <PickupService supabase={supabase} />}
-    {view === 'tables' && (tableConnection === 'stale' || connection === 'stale') &&
-      <p className="notice warning" role="status">Las mesas pueden estar desactualizadas. Se sincronizarán al recuperar la conexión.</p>}
-    {view === 'tables' && !selected && <>
-      <div className="heading">
-        <span className="eyebrow">{readOnly ? 'ADMINISTRACIÓN' : 'MESERO'}</span>
-        <h1>Mesas</h1>
-        <p>{readOnly ? 'Toca una mesa para ver su estado y sus comandas.' : 'Toca una mesa para ver sus comandas, tomar un pedido o liberarla.'}</p>
-      </div>
-      {tableConnection === 'loading' && <LoadingStatus>Cargando mesas…</LoadingStatus>}
-      {tables && <section className="card">
-          <h2>Mesas activas</h2>
-          {tables.length === 0 && <p>No hay mesas activas.</p>}
-          <div className="tables-grid">
-            {tables.map(renderTable)}
-          </div>
-        </section>}
-    </>}
-    <section hidden={!serviceVisible} aria-labelledby="service-heading">
-      <div className="heading">
-        <span className="eyebrow">{readOnly ? 'ADMINISTRACIÓN' : 'MESERO'}</span>
-        <h1 id="service-heading">{view === 'tables' && selected ? selected.name : 'Servicio de mesa'}</h1>
-        <p>{readOnly ? 'Consulta las comandas y las porciones pendientes de esta mesa.' : 'Registra una entrega por porción. La comanda se cierra con la última entrega.'}</p>
-      </div>
-      {view === 'tables' && selected && <div className="card">
-        <p>Estado de la mesa <strong>{labels[tableStatus(selected)]}</strong></p>
-        <div className="table-actions">
-          <button className="secondary" onClick={backToTables}>Volver a mesas</button>
-          {!readOnly && <button disabled={tableConnection !== 'current'} onClick={() => {
-            setTableSelection({ id: selected.id });
-            navigate('draft');
-          }}>Nuevo pedido para esta mesa</button>}
-          {!readOnly && tableStatus(selected) !== 'free' && <button className="secondary"
-            disabled={disabled || tableConnection !== 'current' || releaseBlocked}
-            aria-busy={isActionBusy(selected.id, 'release_table')}
-            onClick={release}>{isActionBusy(selected.id, 'release_table') ? 'Liberando…' : 'Liberar mesa'}</button>}
-        </div>
-        {!readOnly && releaseBlocked && <p className="help-text">Podrás liberar la mesa cuando no queden comandas pendientes de preparar o entregar.</p>}
-      </div>}
-      {connection === 'stale' && <div className="notice warning" role="status">
-        No se pudo actualizar el servicio. Los datos pueden estar desactualizados. Espera a que se recupere la conexión.
-      </div>}
-      {actionMessage && <div className={actionMessage.warning ? 'notice warning action-message' : 'notice success action-message'} role={actionMessage.warning ? 'alert' : 'status'}>
-        {actionMessage.message}
-        {actionMessage.undoAction && <button className="secondary" disabled={disabled} onClick={actionMessage.undoAction}>Deshacer</button>}
-      </div>}
-      {!orders && connection === 'loading' && <LoadingStatus>Cargando comandas…</LoadingStatus>}
-      <div className="queue">
-        {visibleOrders?.length === 0 && connection === 'current' && <section className="card empty">No hay comandas activas.</section>}
-        {visibleOrders?.map(order => <article className="card order" key={order.id}>
-          <div className="order-head">
-            <h2>{order.table_name}</h2>
-            <span className={order.status === 'Pendiente' ? 'badge' : 'badge preparing'}>{order.status}</span>
-          </div>
-          <p className="muted order-meta">{new Date(order.created_at).toLocaleTimeString('es-PE', { hour: '2-digit', minute: '2-digit' })} · #{order.id.slice(0, 8)}</p>
-          <ul>{order.order_items.map(item => {
-            const ready = item.ready_quantity - item.delivered_quantity;
-            return <li key={item.id}>
-              <b>{item.quantity} ×</b> {item.dish_name}
-              {item.note && <span className="item-note"><strong>Indicaciones</strong> {item.note}</span>}
-              <span className="portion-count">
-                <strong>{ready} por recoger</strong> · {item.delivered_quantity} {item.delivered_quantity === 1 ? 'entregada' : 'entregadas'} · {item.quantity - item.ready_quantity} por preparar
-              </span>
-              {!readOnly && ready > 0 && <button className="portion-button" disabled={disabled}
-                aria-busy={isActionBusy(order.id, 'deliver_portion', item.id)}
-                aria-label={`${isActionBusy(order.id, 'deliver_portion', item.id) ? 'Entregando' : 'Entregar'} una porción de ${item.dish_name}, ${order.table_name}, comanda ${order.id.slice(0, 8)}`}
-                onClick={() => deliver(order, item)}
-              >{isActionBusy(order.id, 'deliver_portion', item.id) ? 'Entregando…' : 'Entregar 1 porción'}</button>}
-              {!readOnly && item.delivered_quantity > 0 && <button className="secondary portion-button" disabled={disabled}
-                aria-busy={isActionBusy(order.id, 'undo_deliver_portion', item.id)}
-                aria-label={`${isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo' : 'Corregir'} una entrega de ${item.dish_name}, ${order.table_name}, comanda ${order.id.slice(0, 8)}`}
-                onClick={() => undoDelivery(order, item)}
-              >{isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo…' : 'Corregir 1 entrega'}</button>}
-            </li>;
-          })}</ul>
-          {!readOnly && order.submitted_by === userId && order.status !== 'Lista' && <button className="secondary" disabled={disabled}
-            aria-busy={isActionBusy(order.id, 'cancel_order')}
-            onClick={() => cancel(order)}>{isActionBusy(order.id, 'cancel_order') ? 'Cancelando…' : 'Cancelar comanda'}</button>}
-        </article>)}
-      </div>
-      {visibleCompleted?.length > 0 && <details className="ready-orders">
-        <summary>Entregas recientes ({visibleCompleted.length})</summary>
-        <p>Durante 10 minutos puedes corregir una entrega si la mesa sigue ocupada.</p>
-        <div className="queue">{visibleCompleted.map(order => {
-          const table = tables?.find(entry => entry.id === order.table_id);
-          return <article className="card order" key={order.id}>
-            <div className="order-head"><h2>{order.table_name}</h2><span className="badge preparing">Entregada</span></div>
-            <p className="muted order-meta">#{order.id.slice(0, 8)}</p>
-            <ul>{order.order_items.map(item => <li key={item.id}>
-              <b>{item.quantity} ×</b> {item.dish_name} · {item.delivered_quantity} entregadas
-              {!readOnly && canCorrectCompleted(order, table) && item.delivered_quantity > 0 && <button className="secondary portion-button" disabled={disabled}
-                aria-busy={isActionBusy(order.id, 'undo_deliver_portion', item.id)}
-                aria-label={`${isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo' : 'Corregir'} una entrega de ${item.dish_name}, ${order.table_name}, comanda ${order.id.slice(0, 8)}`}
-                onClick={() => undoDelivery(order, item)}>{isActionBusy(order.id, 'undo_deliver_portion', item.id) ? 'Corrigiendo…' : 'Corregir 1 entrega'}</button>}
-            </li>)}</ul>
-            {!readOnly && !canCorrectCompleted(order, table) && <p className="help-text">La mesa ya fue liberada desde esta entrega; no se puede reabrir.</p>}
+    <div className="heading salon-heading"><h1 aria-label="Mesas">Mesas &amp; Salón</h1>
+      <p>Toca una mesa para filtrar su despacho o ver su cuenta</p>
+      {tables?.length > 0 && <dl className="status-overview" aria-label="Resumen del salón">
+        {Object.entries(tableStatuses).map(([status, label]) => <div key={status} className={`table-status-${status}`}>
+          <dt>{status === 'free' ? 'Libres' : label}</dt><dd>{counts[status]}</dd>
+        </div>)}
+      </dl>}
+    </div>
+    {connection === 'loading' && <LoadingStatus>Cargando mesas…</LoadingStatus>}
+    {tables?.length === 0 && <p className="card empty">No hay mesas activas.</p>}
+    {tables?.length > 0 && <>
+      <div className="tables-grid">
+        {tables.map(table => {
+          const status = tableStatus(table);
+          const lines = table.occupied ? (orders ?? []).filter(order => order.tableId === table.id && order.billStatus === 'open').flatMap(order => order.items) : [];
+          const count = lines.reduce((sum, item) => sum + item.quantity, 0);
+          const total = estimateTotal(lines, [], true);
+          const minutes = table.opened_at ? Math.max(0, Math.floor((now - Date.parse(table.opened_at)) / 60000)) : null;
+          return <article key={table.id} className={`card table-card table-status-${status}`}>
+            <div className="table-card-head">
+              <button className="table-card-link" onClick={() => onDispatch(table.id)}>
+                <span className="table-code">{table.name}</span>
+                <span className="table-details"><strong>{table.zone || 'Salón'}</strong>
+                  {table.capacity && <span className="table-capacity"> • {table.capacity} pax</span>}
+                  <span className="table-context">{status === 'free' ? 'Mesa disponible' : minutes === null ? 'Mesa activa' : `${minutes}m activo`}</span>
+                </span>
+              </button>
+              <h2 className="sr-only">{table.name}</h2><span className="table-status">{tableStatuses[status]}</span>
+            </div>
+            <div className="table-card-foot">
+              <span>{count ? <><strong className="money">{total !== null && formatMoney(total)}</strong> ({count} platos)</> : table.occupied ? 'Mesa activa' : 'Sin comandas'}</span>
+              <div className="table-card-actions">
+                <button className="secondary" aria-label={`Despacho de ${table.name}`} onClick={() => onDispatch(table.id)}><Icon name="list-check" /> Despacho</button>
+                <button aria-label={`Cuenta de ${table.name}`} onClick={event => onAccount(table, event.currentTarget)}><Icon name="receipt" /> Ver cuenta</button>
+              </div>
+            </div>
           </article>;
-        })}</div>
+        })}
+      </div>
+    </>}
+  </>;
+}
+
+function canCorrectDelivery(order, table) {
+  return order.type === 'table' && table?.occupied && order.billStatus === 'open' && Boolean(order.completedAt)
+    && (!table.last_released_at || new Date(order.completedAt) > new Date(table.last_released_at));
+}
+
+export default function WaiterService({ supabase, orderGateway, userId, admin = false, renderSettings }) {
+  const [route, navigate] = useHashNavigation(admin ? 'admin' : 'waiter', 'tables', admin ? isAdminRoute : isWaiterRoute);
+  const [tableSelection, setTableSelection] = useState(null);
+  const [accountDialog, setAccountDialog] = useState(null);
+  const [showDispatchTools, setShowDispatchTools] = useState(false);
+  const selectedId = route.replace(/^service:/, '').match(tableRoute)?.[1];
+  const view = route === 'service' ? 'tables' : ['tables', 'draft', 'kitchen', 'settings', 'menu', 'sales'].includes(route) ? route : 'dispatch';
+  const filter = selectedId ?? (route === 'pickup' ? 'pickup' : 'all');
+  const activeView = useRef(view);
+  const { tables, connection: tableConnection, refresh } = useTables(supabase);
+  const { orders, connection, busyOrder, actionMessage, transition, isActionBusy,
+    refresh: refreshOrders } = useServiceOrders(orderGateway, 'waiter');
+  const now = useOrderClock();
+  const refreshTables = useCallback(() => refresh(true), [refresh]);
+  const selected = tables?.find(table => table.id === selectedId);
+  const activeOrders = ordersForDispatch(orders) ?? [];
+  const visibleOrders = filterOrders(activeOrders, filter);
+  const completedOrders = orders?.filter(order => order.status === 'Entregada' && order.type === 'table') ?? [];
+  const unpaidPickups = selectedId ? [] : orders?.filter(order => order.type === 'pickup' && order.status === 'Entregada' && order.tracksPayment && !order.pickupPaidAt) ?? [];
+  const visibleCompleted = filterOrders(completedOrders, filter);
+  const readyCount = countReadyOrders(activeOrders);
+  const visibleReadyCount = countReadyOrders(visibleOrders);
+  const disabled = connection !== 'current' || busyOrder != null;
+
+  useEffect(() => {
+    activeView.current = view;
+  }, [view]);
+  useEffect(() => { setShowDispatchTools(false); }, [route]);
+
+  function openDispatch(id) {
+    navigate(`dispatch:${id}`);
+  }
+
+  function openAccount(table, opener) {
+    setAccountDialog({ table, opener });
+  }
+
+  function openDraft(table) {
+    setTableSelection({ id: table.id, last_released_at: table.last_released_at });
+    navigate('draft');
+  }
+
+  const draftConfirmed = useCallback(({ tableId, destination }) => {
+    refreshTables();
+    refreshOrders();
+    if (activeView.current === 'draft') navigate(destination === 'table' ? `dispatch:${tableId}` : 'pickup');
+  }, [navigate, refreshOrders, refreshTables]);
+
+  async function applyTransition(order, action, successMessage) {
+    if (await transition(order, action, { successMessage })) refreshTables();
+  }
+
+  function pickupPayment(order) {
+    if (!order.tracksPayment || order.type !== 'pickup') return null;
+    if (order.pickupPaidAt) return <p className="pickup-paid">Pago registrado</p>;
+    const total = estimateTotal(order.items, [], true);
+    if (total === null) return <p className="help-text">El pedido tiene productos sin precio registrado.</p>;
+    const busy = isActionBusy(order.id, 'pay_pickup');
+    return <button className="secondary pickup-pay" disabled={disabled} aria-busy={busy} onClick={() => {
+      if (window.confirm(`¿Registrar ${formatMoney(total)} para ${order.pickupReference}?`)) {
+        applyTransition(order, 'pay_pickup', 'Pago del retiro registrado.');
+      }
+    }}>{busy ? 'Registrando…' : `Registrar pago · ${formatMoney(total)}`}</button>;
+  }
+
+  function dispatchActions(order) {
+    const isPickup = order.type === 'pickup';
+    if (order.status === 'Lista') {
+      const busy = isActionBusy(order.id, 'deliver');
+      return <button className="dispatch-action" disabled={disabled} aria-busy={busy}
+        aria-label={`${isPickup ? 'Confirmar retiro' : 'Entregar comanda'} de ${orderDestination(order)}, #${order.id.slice(0, 8)}`}
+        onClick={() => {
+          if (isPickup && !window.confirm(`¿Confirmar el retiro de ${order.pickupReference}?`)) return;
+          applyTransition(order, 'deliver', isPickup ? 'Retiro confirmado.' : 'Comanda entregada.');
+        }}><Icon name="check" /> {busy ? 'Registrando…' : isPickup ? 'Confirmar retiro' : 'Entregar a comensal'}</button>;
+    }
+    if (!['Pendiente', 'En preparación'].includes(order.status)) return null;
+    return <div className="dispatch-actions">
+      <p className="waiting-order"><Icon name="clock-rotate-left" /> Esperando finalización de cocina</p>
+      {order.submittedBy === userId && !order.pickupPaidAt && <button className="secondary" disabled={disabled}
+        aria-busy={isActionBusy(order.id, 'cancel')} onClick={() => {
+          if (window.confirm(`¿Cancelar la comanda #${order.id.slice(0, 8)} de ${orderDestination(order)}?`)) {
+            applyTransition(order, 'cancel', 'Comanda cancelada.');
+          }
+        }}>{isActionBusy(order.id, 'cancel') ? 'Cancelando…' : 'Cancelar comanda'}</button>}
+    </div>;
+  }
+
+  return <>
+    <nav className={admin ? 'waiter-nav admin-bottom-nav' : 'waiter-nav'} aria-label={admin ? 'Vista de administración' : 'Vista de mesero'}>
+      <button className="waiter-nav-item" aria-pressed={view === 'tables'} onClick={() => navigate('tables')}><Icon name="table-cells" /><span>Mesas</span></button>
+      {admin && <button className="waiter-nav-item" aria-pressed={view === 'kitchen'} onClick={() => navigate('kitchen')}><Icon name="fire" /><span>Cocina</span></button>}
+      <button className="waiter-nav-item waiter-nav-new" aria-label="Nueva comanda" title="Nueva comanda" aria-pressed={view === 'draft'} onClick={() => navigate('draft')}>
+        <span className="waiter-nav-plus"><Icon name="plus" /></span><span>Comanda</span>
+      </button>
+      <button className="waiter-nav-item" aria-pressed={view === 'dispatch'} aria-label="Despacho" title="Despacho" onClick={() => navigate('dispatch')}>
+        <span className="nav-dispatch-icon"><Icon name="bell-concierge" />{readyCount > 0 && <span className="waiter-nav-count" aria-hidden="true">{readyCount}</span>}</span><span>Despacho</span>
+      </button>
+      {admin && <button className="waiter-nav-item" aria-pressed={['settings', 'menu', 'sales'].includes(view)} onClick={() => navigate('settings')}><Icon name="sliders" /><span>Ajustes</span></button>}
+    </nav>
+    <div className="draft-screen" hidden={view !== 'draft'}>
+      <OrderDraft supabase={supabase} userId={userId} tableSelection={tableSelection} onConfirmed={draftConfirmed} />
+    </div>
+    {view === 'kitchen' && <Kitchen orderGateway={orderGateway} />}
+    {admin && renderSettings(view, navigate)}
+    {view === 'tables' && <>
+      {tableConnection === 'stale' &&
+        <p className="notice warning" role="status">Las mesas pueden estar desactualizadas. Se sincronizarán al recuperar la conexión.</p>}
+      <Salon tables={tables} orders={orders} now={now} onDispatch={openDispatch} onAccount={openAccount} connection={tableConnection} />
+    </>}
+    {view === 'dispatch' && <section aria-labelledby="dispatch-heading">
+      <div className="heading dispatch-heading">
+        <div><h1 id="dispatch-heading" aria-label="Despacho"><Icon name="bell-concierge" /> Pase de Despacho</h1>
+        <div className="dispatch-tools-heading">{orders && <span className="count-pill" aria-live="polite">{visibleOrders.length} {visibleOrders.length === 1 ? 'comanda' : 'comandas'}</span>}
+          <button className="secondary dispatch-tools-button" type="button" aria-label="Opciones de despacho" title="Opciones de despacho" onClick={() => setShowDispatchTools(value => !value)} aria-expanded={showDispatchTools}><Icon name="filter" /></button>
+        </div></div>
+        <p>Entregas en salón y pedidos para llevar</p>
+      </div>
+      {selected && <div className="dispatch-banner"><span>● &nbsp; Mostrando comandas de <strong>{selected.name}</strong></span>
+        <button className="secondary" onClick={() => navigate('dispatch')}>Ver todo</button></div>}
+      <div className="dispatch-filter" hidden={!showDispatchTools}>
+        <label>Destino
+          <select value={filter} onChange={event => {
+            const value = event.target.value;
+            if (value === 'all') navigate('dispatch');
+            else if (value === 'pickup') navigate('pickup');
+            else openDispatch(value);
+          }}>
+            <option value="all">Todos los destinos</option>
+            <option value="pickup">Para llevar</option>
+            {selectedId && !selected && <option value={selectedId}>Mesa no disponible</option>}
+            {tables?.map(table => <option key={table.id} value={table.id}>{table.name}</option>)}
+          </select>
+        </label>
+        {selected && <div className="table-card-actions">
+          <button className="secondary" disabled={tableConnection !== 'current'} onClick={() => openDraft(selected)}>
+            Nuevo pedido para esta mesa
+          </button>
+          <button aria-label={`Cuenta de ${selected.name}`} onClick={event => openAccount(selected, event.currentTarget)}>Cuenta</button>
+        </div>}
+      </div>
+      <span className="sr-only" aria-live="polite">{visibleReadyCount} listas</span>
+      <div className="dispatch-body">
+      {connection === 'stale' &&
+        <p className="notice warning" role="status">El despacho está desactualizado. Espera a que se recupere la conexión.</p>}
+      {actionMessage && <p className={actionMessage.warning ? 'notice warning' : 'notice success'}
+        role={actionMessage.warning ? 'alert' : 'status'}>{actionMessage.message}</p>}
+      {!orders && connection === 'loading' && <LoadingStatus>Cargando comandas…</LoadingStatus>}
+      {visibleOrders.length === 0 && connection === 'current' && <p className="card empty">No hay comandas activas.</p>}
+      <div className="queue dispatch-queue">
+        {visibleOrders.map(order => <OrderCard order={order} now={now} key={order.id}>{dispatchActions(order)}{pickupPayment(order)}</OrderCard>)}
+      </div>
+      {unpaidPickups.length > 0 && <section className="ready-orders" aria-labelledby="unpaid-pickups">
+        <h2 id="unpaid-pickups">Por cobrar ({unpaidPickups.length})</h2>
+        <div className="queue">{unpaidPickups.map(order => <OrderCard order={order} now={now} key={order.id}>{pickupPayment(order)}</OrderCard>)}</div>
+      </section>}
+      {visibleCompleted.length > 0 && <details className="ready-orders dispatch-history">
+        <summary>Entregas ({visibleCompleted.length})</summary>
+        <div className="queue dispatch-queue">{visibleCompleted.map(order =>
+          <OrderCard order={order} key={order.id} now={now}>
+            {canCorrectDelivery(order, tables?.find(table => table.id === order.tableId)) &&
+              <button className="secondary" disabled={disabled}
+                aria-busy={isActionBusy(order.id, 'undo_delivery')}
+                onClick={() => applyTransition(order, 'undo_delivery', 'Entrega corregida. La comanda volvió a despacho.')}>
+                {isActionBusy(order.id, 'undo_delivery') ? 'Corrigiendo…' : 'Corregir entrega'}
+              </button>}
+          </OrderCard>)}</div>
       </details>}
-    </section>
+      </div>
+    </section>}
+    {accountDialog && <TableAccount key={accountDialog.table.id} supabase={supabase} table={accountDialog.table}
+      opener={accountDialog.opener} onChanged={refreshTables} onClose={() => setAccountDialog(null)} />}
   </>;
 }
