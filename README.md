@@ -16,7 +16,7 @@ Cuando salón y cocina tienen pedidos en distintos estados, es fácil perder de 
 
 Fue un proyecto independiente. Conversé con el dueño, le mostré una primera demo para recoger su interés y convertí lo que hablamos en historias de usuario con criterios de aceptación. Organicé esas historias en sprints e iteré con Codex: definía lo que debía cumplir, revisaba lo que devolvía y probaba los flujos antes de avanzar.
 
-Rediseñé la interfaz con ayuda de Stitch cuando vi que la primera versión no facilitaba el uso. El dueño probó la siguiente versión brevemente; a partir de esa prueba hice ajustes e incorporé una vista de ventas en la versión que le mostré. Esa vista no está en el código de la rama principal que documenta este README.
+Rediseñé la interfaz con ayuda de Stitch cuando vi que la primera versión no facilitaba el uso. El dueño probó la siguiente versión brevemente; a partir de esa prueba hice ajustes e incorporé una vista de ventas en una versión posterior. Esa vista no está en el código de la rama principal que documenta este README.
 
 ## ¿Con qué se construyó?
 
