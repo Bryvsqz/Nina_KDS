@@ -47,5 +47,3 @@ npm run dev
 ```
 
 Abre la URL de Vite. Toma una comanda desde Salón, márcala lista en Cocina y confirma la entrega desde Salón. `npm test` ejecuta las pruebas unitarias y de integración con PostgreSQL en memoria. Para probar la interfaz con un backend simulado, instala Chromium con `npx playwright install chromium` y ejecuta `npm run test:ui`. En Windows, las pruebas de interfaz usan Microsoft Edge.
-
-El despliegue automático de `main` a Vercel está pausado para conservar la versión publicada hasta verificar que su base de datos tiene las migraciones que requiere el rediseño.
